@@ -1,27 +1,27 @@
 :root {
-  /* 教务后台：墨蓝 + 松绿，避免常见 AI 紫/霓虹感 */
-  --bg: #12171e;
-  --bg-1: #141a22;
-  --bg-2: #171d26;
-  --panel: #1b222d;
-  --panel-solid: #1b222d;
-  --panel-border: rgba(232, 236, 242, 0.1);
-  --panel-hover: rgba(232, 236, 242, 0.05);
-  --divider: rgba(232, 236, 242, 0.08);
-  --text-1: #e8ecf2;
-  --text-2: #9aa5b5;
-  --text-3: #6b7585;
-  --accent: #2f6f5e;
-  --accent-soft: rgba(47, 111, 94, 0.22);
-  --accent-line: rgba(47, 111, 94, 0.55);
-  --teal: #3d9a82;
-  --teal-soft: rgba(61, 154, 130, 0.16);
-  --amber: #c7923a;
-  --amber-soft: rgba(199, 146, 58, 0.16);
+  /* 教务后台：典雅金 + 墨色，参考实训基地 Logo 色调 */
+  --bg: #0f0e0c;
+  --bg-1: #131210;
+  --bg-2: #1a1814;
+  --panel: #1f1d19;
+  --panel-solid: #1f1d19;
+  --panel-border: rgba(201, 162, 75, 0.18);
+  --panel-hover: rgba(201, 162, 75, 0.06);
+  --divider: rgba(201, 162, 75, 0.1);
+  --text-1: #ede7dd;
+  --text-2: #a8a094;
+  --text-3: #78726a;
+  --accent: #c9a24b;
+  --accent-soft: rgba(201, 162, 75, 0.22);
+  --accent-line: rgba(201, 162, 75, 0.55);
+  --teal: #e8c473;
+  --teal-soft: rgba(232, 196, 115, 0.18);
+  --amber: #d4a94e;
+  --amber-soft: rgba(212, 169, 78, 0.18);
   --red: #c45c5c;
   --red-soft: rgba(196, 92, 92, 0.16);
-  --gray: #6b7585;
-  --gray-soft: rgba(107, 117, 133, 0.18);
+  --gray: #78726a;
+  --gray-soft: rgba(120, 114, 106, 0.2);
   --radius-lg: 10px;
   --radius-md: 8px;
   --radius-sm: 6px;
@@ -35,28 +35,28 @@
 
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #f6f7f9;
-  --bg-1: #f2f3f6;
-  --bg-2: #eef0f3;
+  --bg: #f8f5f0;
+  --bg-1: #f3efe8;
+  --bg-2: #ede8df;
   --panel: #ffffff;
   --panel-solid: #ffffff;
-  --panel-border: rgba(15, 23, 42, 0.08);
-  --panel-hover: rgba(15, 23, 42, 0.04);
-  --divider: rgba(15, 23, 42, 0.06);
-  --text-1: #0f172a;
-  --text-2: #475569;
-  --text-3: #94a3b8;
-  --accent: #2f6f5e;
-  --accent-soft: rgba(47, 111, 94, 0.12);
-  --accent-line: rgba(47, 111, 94, 0.35);
-  --teal: #3d9a82;
-  --teal-soft: rgba(61, 154, 130, 0.12);
-  --amber: #c7923a;
-  --amber-soft: rgba(199, 146, 58, 0.12);
+  --panel-border: rgba(201, 162, 75, 0.15);
+  --panel-hover: rgba(201, 162, 75, 0.05);
+  --divider: rgba(201, 162, 75, 0.1);
+  --text-1: #1c1a17;
+  --text-2: #4d4a44;
+  --text-3: #8a857d;
+  --accent: #b8923e;
+  --accent-soft: rgba(184, 146, 62, 0.12);
+  --accent-line: rgba(184, 146, 62, 0.35);
+  --teal: #c9a24b;
+  --teal-soft: rgba(201, 162, 75, 0.14);
+  --amber: #b8923e;
+  --amber-soft: rgba(184, 146, 62, 0.14);
   --red: #c45c5c;
   --red-soft: rgba(196, 92, 92, 0.12);
-  --gray: #64748b;
-  --gray-soft: rgba(100, 116, 139, 0.12);
+  --gray: #7a756e;
+  --gray-soft: rgba(122, 117, 110, 0.12);
 }
 
 @keyframes fade-in {
@@ -126,7 +126,7 @@ button {
 }
 .badge.accent {
   background: var(--accent-soft);
-  color: #8fbfb0;
+  color: #e8c473;
 }
 
 .btn-primary,
@@ -149,7 +149,7 @@ button {
 }
 .btn-primary:hover {
   filter: brightness(1.1);
-  box-shadow: 0 4px 14px rgba(61, 154, 130, 0.25);
+  box-shadow: 0 4px 14px rgba(201, 162, 75, 0.3);
   transform: translateY(-1px);
 }
 .btn-primary:disabled {
@@ -768,6 +768,14 @@ button {
   background: rgba(231, 76, 60, 0.12);
   color: var(--red);
 }
+.settings-menu {
+  position: relative;
+}
+.user-dropdown-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
 
 .workspace {
   flex: 1;
@@ -884,6 +892,93 @@ button {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.grid-controls-right .ctrl-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ctrl-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--divider);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+/* 问卷收集：答卷列表（对齐项目卡片风格） */
+.survey-panel-anim {
+  animation: fade-in 0.15s ease;
+}
+/* 公开问卷页 hover 下拉（表单 select 观感） */
+.survey-select-wrap {
+  position: relative;
+  width: 100%;
+}
+.survey-select-wrap .survey-select-trigger {
+  width: 100%;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-1);
+  background: var(--panel-solid);
+  border: 1px solid var(--panel-border);
+  justify-content: space-between;
+}
+.survey-select-wrap .survey-select-trigger .placeholder {
+  color: var(--text-3);
+}
+.survey-select-wrap .class-dropdown-panel {
+  left: 0;
+  width: 100%;
+  border-radius: 8px;
+}
+.survey-row {
+  background: var(--panel-solid);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 8px;
+}
+.survey-row-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.survey-row-detail {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--divider);
+}
+.survey-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.survey-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px 16px;
+}
+.survey-field {
+  font-size: 12.5px;
+}
+.survey-field-label {
+  color: var(--text-3);
+  margin-bottom: 2px;
+}
+.survey-field-value {
+  word-break: break-all;
+  color: var(--text-1);
+}
+.empty-hint {
+  color: var(--text-3);
+  padding: 24px 0;
+  text-align: center;
 }
 .grid-controls-right select,
 .grid-search {

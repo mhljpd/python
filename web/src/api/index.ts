@@ -13,6 +13,8 @@ import type {
   Student,
   StudentDetail,
   StudentListItem,
+  SurveyFormMeta,
+  SurveySubmission,
   User,
 } from '../types'
 
@@ -217,4 +219,39 @@ export const dataApi = {
       { method: 'POST', body: fd },
     )
   },
+}
+
+/** 内置问卷模块 API（公开页与合并均走这里） */
+export const surveyApi = {
+  /** 公开：获取表单定义 */
+  getForm: (token: string) =>
+    api<SurveyFormMeta>(`/api/survey/class/${encodeURIComponent(token)}`),
+  /** 公开：提交答卷 */
+  submit: (token: string, data: Record<string, unknown>) =>
+    api<{ id: number; message: string }>('/api/survey/submit', {
+      method: 'POST',
+      body: JSON.stringify({ token, data }),
+    }),
+  /** 管理端：答卷列表 */
+  submissions: (params: { className?: string; status?: 'pending' | 'merged' }) => {
+    const qs = new URLSearchParams()
+    if (params.className) qs.set('className', params.className)
+    if (params.status) qs.set('status', params.status)
+    const s = qs.toString()
+    return api<SurveySubmission[]>(`/api/survey/submissions${s ? `?${s}` : ''}`)
+  },
+  /** 管理端：生成班级问卷公开链接（返回 token，前端用自身域名拼完整 URL） */
+  classLink: (className: string) =>
+    api<{ className: string; token: string }>(`/api/survey/link/${encodeURIComponent(className)}`),
+  /** 管理端：获取表单定义 */
+  definition: () => api<SurveyFormMeta>('/api/survey/definition'),
+  /** 管理端：合并到学籍 */
+  merge: (id: number) =>
+    api<{ merged: boolean; studentId: string; message: string }>(
+      `/api/survey/submissions/${id}/merge`,
+      { method: 'POST' },
+    ),
+  /** 管理端：删除答卷 */
+  remove: (id: number) =>
+    api<{ deleted: boolean }>(`/api/survey/submissions/${id}`, { method: 'DELETE' }),
 }

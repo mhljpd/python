@@ -35,6 +35,7 @@ export function buildStudentAiContext(input: BuildContextInput): StudentAiContex
       major: student.major,
       contracted: student.contracted,
       contractFeedback: student.contractFeedback,
+      survey: student.survey || undefined,
     },
     metrics: {
       state: metrics.state.level,

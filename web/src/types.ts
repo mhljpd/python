@@ -29,6 +29,35 @@ export type LearningStateLevel =
   | '已结班'
   | '不考核'
 
+/** 内置问卷字段定义 */
+export interface SurveyField {
+  key: string
+  section: string
+  label: string
+  type: 'text' | 'select' | 'number' | 'date' | 'textarea' | 'radio' | 'checkbox'
+  options?: string[]
+  required?: boolean
+  overlap?: string
+  placeholder?: string
+}
+
+export interface SurveyFormMeta {
+  className: string
+  title: string
+  fields: SurveyField[]
+}
+
+export interface SurveySubmission {
+  id: number
+  className: string
+  studentName: string
+  data: Record<string, unknown>
+  mergedStudentId?: string
+  status: 'pending' | 'merged'
+  submittedAt: string
+  mergedAt?: string
+}
+
 export interface Student {
   id: string
   name: string
@@ -47,6 +76,7 @@ export interface Student {
   contracted?: '' | '是' | '否'
   contractDate?: string
   notContractReason?: string
+  survey?: Record<string, unknown>
   tags: string[]
   personality?: { type: string; motivation: string; communication: string }
 }

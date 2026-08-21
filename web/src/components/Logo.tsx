@@ -36,8 +36,8 @@ export function Logo({ size = 32 }: { size?: number }) {
       />
       <defs>
         <linearGradient id="logoGradient" x1="0" y1="0" x2="48" y2="48">
-          <stop stopColor="#3d9a82" />
-          <stop offset="1" stopColor="#5c6bc0" />
+          <stop stopColor="#c9a24b" />
+          <stop offset="1" stopColor="#d4b86a" />
         </linearGradient>
       </defs>
     </svg>

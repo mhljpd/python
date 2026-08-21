@@ -13,7 +13,7 @@ export const SYSTEM_PROMPT = `
 任务：综合学生的档案信息、每日出勤记录（含教师点评）、学习记录与家校沟通记录，输出一份画像，重点完成【学生分类】与【应对策略】两类产出。
 
 数据说明：
-- student：学生档案（基本信息、学籍状态、备注、标签、签约意向与问题反馈等）
+- student：学生档案（基本信息、学籍状态、备注、标签、签约意向与问题反馈等）；若含 survey 字段，则为学员亲填「入学信息调研表」（籍贯、居住地、教育背景、工作经历、AIGC 基础、报名动机/付费顾虑等），是判断学习基础与付费倾向的关键自述信息
 - metrics：系统计算的学习状态与出勤警示
 - recentLogs：近段时间每日出勤记录（出勤状态 + 教师点评）
 - cardRecords：学习态度记录与家校沟通记录
@@ -84,7 +84,7 @@ export const CLASS_SYSTEM_PROMPT = `
 
 数据说明：
 - 每个元素是一个学生对象：student（档案）/ metrics（学习状态与出勤警示）/ recentLogs（出勤+点评）/ cardRecords（学习态度与家校沟通）/ stateHistory（状态变更历史）。每个对象都带有 student.id 以标识是哪名学生。
-- 签约情况（contracted / contractFeedback）见各自 student，是判断付费与缴费困难的关键线索。
+- 签约情况（contracted / contractFeedback）见各自 student。若 student 含 survey 字段，是学员亲填的「入学信息调研表」（教育背景、工作经历、AIGC 基础、报名动机、付费顾虑等自述信息），用于判断学习基础与缴费倾向。
 
 硬性约束：
 1. 逐位学生独立分析，不得张冠李戴；同一学生的多类数据要交叉印证，足够时再下结论。

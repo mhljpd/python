@@ -14,6 +14,7 @@ import type {
   RuleMetrics,
   StateEvent,
   Student,
+  SurveySubmission,
   UserPublic,
 } from '../types.js'
 
@@ -44,6 +45,7 @@ type StudentRow = {
   contracted: string | null
   contract_date: string | null
   not_contract_reason: string | null
+  survey_json: string | null
   tags_json: string
   personality_json: string | null
   state_level: string | null
@@ -72,6 +74,7 @@ export function rowToStudent(row: StudentRow): Student {
       contracted === '是' || contracted === '否' ? contracted : ('' as const),
     contractDate: row.contract_date ?? undefined,
     notContractReason: row.not_contract_reason ?? undefined,
+    survey: row.survey_json ? parseJson<Record<string, unknown>>(row.survey_json, {}) : undefined,
     tags: parseJson(row.tags_json, []),
     personality: parseJson(row.personality_json, undefined),
   }
@@ -252,6 +255,14 @@ export function getStudentByNameAndClass(name: string, className: string): Stude
   return row ? rowToStudent(row) : null
 }
 
+/** 按手机号 + 班级匹配学籍学生，用于问卷合并且作为唯一识别依据 */
+export function getStudentByPhoneAndClass(phone: string, className: string): Student | null {
+  const row = db.prepare('SELECT * FROM students WHERE phone = ? AND class_name = ?').get(phone, className) as
+    | StudentRow
+    | undefined
+  return row ? rowToStudent(row) : null
+}
+
 export function getStudentRow(id: string): StudentRow | null {
   return (
     (db.prepare('SELECT * FROM students WHERE id = ?').get(id) as StudentRow | undefined) ??
@@ -266,8 +277,8 @@ export function upsertStudent(student: Student) {
       phone, note,
       education, major, graduation_date, leave_class_date,
       contract_feedback, contracted, contract_date, not_contract_reason,
-      tags_json, personality_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      survey_json, tags_json, personality_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(id) DO UPDATE SET
       name=excluded.name, gender=excluded.gender, age=excluded.age,
       class_name=excluded.class_name, enroll_date=excluded.enroll_date,
@@ -276,7 +287,7 @@ export function upsertStudent(student: Student) {
       graduation_date=excluded.graduation_date, leave_class_date=excluded.leave_class_date,
       contract_feedback=excluded.contract_feedback, contracted=excluded.contracted,
       contract_date=excluded.contract_date, not_contract_reason=excluded.not_contract_reason,
-      tags_json=excluded.tags_json, personality_json=excluded.personality_json,
+      survey_json=excluded.survey_json, tags_json=excluded.tags_json, personality_json=excluded.personality_json,
       updated_at=datetime('now')`,
   ).run(
     student.id,
@@ -296,6 +307,7 @@ export function upsertStudent(student: Student) {
     student.contracted || null,
     student.contractDate ?? null,
     student.notContractReason ?? null,
+    student.survey ? JSON.stringify(student.survey) : null,
     JSON.stringify(student.tags ?? []),
     student.personality ? JSON.stringify(student.personality) : null,
   )
@@ -972,5 +984,97 @@ export function listClassAnalyses(
     }),
     createdAt: r.created_at,
   }))
+}
+
+/* ============================= 内置问卷模块 ============================= */
+
+type SurveyRow = {
+  id: number
+  class_name: string
+  student_name: string
+  data_json: string
+  merged_student_id: string | null
+  status: string
+  submitted_at: string
+  merged_at: string | null
+}
+
+function rowToSurvey(row: SurveyRow): SurveySubmission {
+  return {
+    id: row.id,
+    className: row.class_name,
+    studentName: row.student_name,
+    data: parseJson<Record<string, unknown>>(row.data_json, {}),
+    mergedStudentId: row.merged_student_id ?? undefined,
+    status: row.status as SurveySubmission['status'],
+    submittedAt: row.submitted_at,
+    mergedAt: row.merged_at ?? undefined,
+  }
+}
+
+export function createSurveySubmission(input: {
+  className: string
+  studentName: string
+  data: Record<string, unknown>
+}): SurveySubmission {
+  const result = db
+    .prepare(
+      `INSERT INTO survey_submissions (class_name, student_name, data_json)
+       VALUES (?, ?, ?)`,
+    )
+    .run(input.className, input.studentName, JSON.stringify(input.data))
+  const row = db
+    .prepare('SELECT * FROM survey_submissions WHERE id = ?')
+    .get(Number(result.lastInsertRowid)) as SurveyRow
+  return rowToSurvey(row)
+}
+
+export function getSurveySubmission(id: number): SurveySubmission | null {
+  const row = db
+    .prepare('SELECT * FROM survey_submissions WHERE id = ?')
+    .get(id) as SurveyRow | undefined
+  return row ? rowToSurvey(row) : null
+}
+
+export function listSurveySubmissions(opts: {
+  className?: string
+  status?: 'pending' | 'merged'
+}): SurveySubmission[] {
+  const where: string[] = []
+  const params: SQLInputValue[] = []
+  if (opts.className) {
+    where.push('class_name = ?')
+    params.push(opts.className)
+  }
+  if (opts.status) {
+    where.push('status = ?')
+    params.push(opts.status)
+  }
+  const sql = `SELECT * FROM survey_submissions ${
+    where.length ? `WHERE ${where.join(' AND ')}` : ''
+  } ORDER BY submitted_at DESC, id DESC`
+  const rows = db.prepare(sql).all(...params) as SurveyRow[]
+  return rows.map(rowToSurvey)
+}
+
+/** 标记某条答卷为已合并 */
+export function markSurveyMerged(id: number, studentId: string) {
+  db.prepare(
+    `UPDATE survey_submissions SET status = 'merged', merged_student_id = ?, merged_at = datetime('now')
+     WHERE id = ?`,
+  ).run(studentId, id)
+}
+
+/** 删除答卷（已合并的答卷仅删除记录本身，不影响已入档的学籍数据） */
+export function deleteSurveySubmission(id: number): boolean {
+  const result = db.prepare('DELETE FROM survey_submissions WHERE id = ?').run(id)
+  return result.changes > 0
+}
+
+/** 学籍档案中的问卷快照写入 */
+export function saveSurveyToStudent(studentId: string, data: Record<string, unknown>) {
+  db.prepare(
+    `UPDATE students SET survey_json = ?, updated_at = datetime('now') WHERE id = ?`,
+  ).run(JSON.stringify(data), studentId)
 }
 

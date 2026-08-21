@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
 import { dataApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useModalFocus } from '../hooks/useModalFocus'
-import { AiSettingsModal } from '../components/AiSettingsModal'
+import { AdminNavLinks } from '../components/AdminNavLinks'
 import { BatchAttendanceModal } from '../components/BatchAttendanceModal'
 import { ImportModal } from '../components/ImportModal'
 import { ChangePasswordModal } from '../components/ChangePasswordModal'
@@ -83,7 +82,6 @@ export function WorkspacePage() {
   >('archive')
   const [busy, setBusy] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
-  const [showAiSettings, setShowAiSettings] = useState(false)
   const [showChangePassword, setShowChangePassword] = useState(false)
   const [showLog, setShowLog] = useState(false)
   const [showBatch, setShowBatch] = useState(false)
@@ -394,23 +392,7 @@ export function WorkspacePage() {
           </div>
         </div>
         <div className="top-actions">
-          {user?.role === 'admin' && (
-            <>
-              <Link className="btn-ghost" to="/admin/users">
-                账号管理
-              </Link>
-              <Link className="btn-ghost" to="/admin/classes">
-                班级管理
-              </Link>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setShowAiSettings(true)}
-              >
-                分析配置
-              </button>
-            </>
-          )}
+          <AdminNavLinks active="workspace" showBack={false} />
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             新增学生
           </button>
@@ -518,74 +500,79 @@ export function WorkspacePage() {
             )}
           </div>
           <div className="grid-controls-right">
-            <input
-              className="grid-search"
-              placeholder="搜索姓名 / 学号"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-            <select
-              value={stateFilter}
-              onChange={(e) => setStateFilter(e.target.value)}
-            >
-              <option value="">全部学习状态</option>
-              {['试听', '正常', '流失', '毕业'].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setShowBatch(true)}
-              disabled={classes.length === 0}
-              title="按班级批量录入出勤与作业"
-            >
-              批量考勤
-            </button>
-            {user?.role === 'admin' &&
-              (batchAnalyzing ? (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={onCancelBatchAnalyze}
-                  title="终止当前批量分析与 AI 请求"
-                >
-                  终止分析
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setBatchConfirm(true)}
-                  disabled={list.length === 0}
-                  title={className ? `对班级「${className}」全部学生执行 AI 分析` : '对全部学生执行 AI 分析（建议先选择具体班级）'}
-                >
-                  一键分析
-                </button>
-              ))}
-            {user?.role === 'admin' && selectedClasses.length === 1 && (
+            <div className="ctrl-group">
+              <input
+                className="grid-search"
+                placeholder="搜索姓名 / 学号"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+              <select
+                value={stateFilter}
+                onChange={(e) => setStateFilter(e.target.value)}
+              >
+                <option value="">全部学习状态</option>
+                {['试听', '正常', '流失', '毕业'].map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="ctrl-divider" />
+            <div className="ctrl-group">
               <button
                 type="button"
                 className="btn-ghost"
-                onClick={() => {
-                  setClassPanelClass(className)
-                  setShowClassPanel(true)
-                }}
-                title="查看该班级历史的学员分析结果"
+                onClick={() => setShowBatch(true)}
+                disabled={classes.length === 0}
+                title="按班级批量录入出勤与作业"
               >
-                班级分析
+                批量考勤
               </button>
-            )}
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setShowImport(true)}
-              title="从 Excel 导入学生"
-            >
-              导入
-            </button>
+              {user?.role === 'admin' &&
+                (batchAnalyzing ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={onCancelBatchAnalyze}
+                    title="终止当前批量分析与 AI 请求"
+                  >
+                    终止分析
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setBatchConfirm(true)}
+                    disabled={list.length === 0}
+                    title={className ? `对班级「${className}」全部学生执行 AI 分析` : '对全部学生执行 AI 分析（建议先选择具体班级）'}
+                  >
+                    一键分析
+                  </button>
+                ))}
+              {user?.role === 'admin' && selectedClasses.length === 1 && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    setClassPanelClass(className)
+                    setShowClassPanel(true)
+                  }}
+                  title="查看该班级历史的学员分析结果"
+                >
+                  班级分析
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowImport(true)}
+                title="从 Excel 导入学生"
+              >
+                导入
+              </button>
+            </div>
           </div>
         </div>
         <div className="roster-count" style={{ padding: '0 4px 10px' }}>
@@ -851,10 +838,6 @@ export function WorkspacePage() {
             await loadList()
           }}
         />
-      )}
-
-      {showAiSettings && (
-        <AiSettingsModal onClose={() => setShowAiSettings(false)} />
       )}
 
       {showChangePassword && (

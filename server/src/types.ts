@@ -58,6 +58,8 @@ export interface Student {
   contractDate?: string
   /** 未签约原因 */
   notContractReason?: string
+  /** 合并后的问卷快照（JSON 对象） */
+  survey?: Record<string, unknown>
   tags: string[]
   personality?: {
     type: string
@@ -130,6 +132,8 @@ export interface StudentAiContext {
     major?: string
     contracted?: string
     contractFeedback?: string
+    /** 学员答问卷合并后的调研数据（survey_json），注入供 AI 分析使用 */
+    survey?: Record<string, unknown>
   }
   metrics: {
     state: LearningStateLevel
@@ -222,4 +226,32 @@ export interface StudentDetail {
   student: Student
   metrics: RuleMetrics | null
   aiProfile: AiProfileRecord | null
+}
+
+/* ============================= 内置问卷模块 ============================= */
+
+/** 固定表单字段定义（后端下发，前端据此渲染） */
+export interface SurveyField {
+  key: string
+  section: string
+  /** 展示标签 */
+  label: string
+  type: 'text' | 'select' | 'number' | 'date' | 'textarea' | 'radio' | 'checkbox'
+  options?: string[]
+  required?: boolean
+  /** 与学籍档案重叠的字段名（合并时写入该档案列） */
+  overlap?: string
+  placeholder?: string
+}
+
+/** 问卷提交记录 */
+export interface SurveySubmission {
+  id: number
+  className: string
+  studentName: string
+  data: Record<string, unknown>
+  mergedStudentId?: string
+  status: 'pending' | 'merged'
+  submittedAt: string
+  mergedAt?: string
 }
