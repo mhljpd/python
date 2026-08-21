@@ -10,7 +10,6 @@ import type {
   Attendance,
   CardRecordKind,
   DailyLog,
-  HomeworkStatus,
   Student,
 } from '../types.js'
 
@@ -43,7 +42,6 @@ function clamp(n: number, min: number, max: number) {
 
 type Profile = {
   base: number
-  hw: number
   trend: number
   volat: number
 }
@@ -63,10 +61,7 @@ function genLogs(studentId: string, status: Student['status'], p: Profile, days 
 
     const t = 1 - i / days
     const attProb = clamp(p.base + p.trend * t + (rand() - 0.5) * p.volat, 0.15, 0.99)
-    const hwProb = clamp(p.hw + p.trend * t + (rand() - 0.5) * p.volat, 0.1, 0.98)
     const r1 = rand()
-    const r2 = rand()
-    const r3 = rand()
 
     let attendance: Attendance
     if (status === '休学') attendance = '缺勤'
@@ -75,36 +70,17 @@ function genLogs(studentId: string, status: Student['status'], p: Profile, days 
     else if (r1 < attProb * 0.92 + 0.1) attendance = '请假'
     else attendance = '缺勤'
 
-    const duration =
-      attendance === '出勤' ? 120 : attendance === '迟到' ? 95 + Math.floor(r2 * 20) : 0
-
-    let homework: HomeworkStatus
-    if (attendance === '缺勤') homework = '缺交'
-    else if (r2 < hwProb) homework = '已提交'
-    else if (r2 < hwProb + 0.08) homework = '迟交'
-    else homework = '缺交'
-
-    const hwScore =
-      homework === '缺交'
-        ? null
-        : Math.round(
-            clamp(60 + ((attProb + hwProb) / 2) * 35 + (r3 - 0.5) * 14, 55, 100),
-          )
-    const classPerf =
-      attendance === '缺勤'
-        ? 0
-        : Math.round(
-            clamp(55 + ((attProb + hwProb) / 2) * 40 + (rand() - 0.5) * 12, 50, 100),
-          )
-
     const comments = {
       good: ['专注度高，主动回答问题', '独立完成，正确率高', '课堂参与积极'],
       mid: ['整体表现平稳', '基本完成任务，参与度一般'],
-      poor: ['情绪状态一般，需要关注', '作业未交，已提醒', '课堂走神较多'],
+      poor: ['情绪状态一般，需要关注', '出勤不稳定，已提醒', '课堂走神较多'],
     }
-    let bucket: keyof typeof comments = 'mid'
-    if (attendance === '缺勤' || homework === '缺交' || classPerf < 65) bucket = 'poor'
-    else if (classPerf >= 85 && homework === '已提交') bucket = 'good'
+    const bucket: keyof typeof comments =
+      attendance === '缺勤' || attendance === '请假'
+        ? 'poor'
+        : attendance === '出勤'
+          ? Math.random() < attProb ? 'good' : 'mid'
+          : 'mid'
     const comment = comments[bucket][i % comments[bucket].length]
 
     logs.push({
@@ -112,12 +88,8 @@ function genLogs(studentId: string, status: Student['status'], p: Profile, days 
       date: fmt(d),
       weekday: weekdayOf(fmt(d)),
       attendance,
-      durationMin: duration,
-      homework,
-      hwScore,
-      classPerf,
       comment,
-      activity: computeActivity({ attendance, homework, classPerf }),
+      activity: computeActivity({ attendance }),
     })
   }
   return logs
@@ -140,7 +112,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
       motivation: '兴趣驱动',
       communication: '适合公开表扬',
     },
-    profile: { base: 0.9, hw: 0.86, trend: 0.04, volat: 0.06 },
+    profile: { base: 0.9, trend: 0.04, volat: 0.06 },
   },
   {
     id: 'AI2024002',
@@ -158,7 +130,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
       motivation: '需要外部激励',
       communication: '适合课后单独沟通',
     },
-    profile: { base: 0.78, hw: 0.7, trend: -0.32, volat: 0.12 },
+    profile: { base: 0.78, trend: -0.32, volat: 0.12 },
   },
   {
     id: 'AI2024003',
@@ -170,7 +142,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
     status: '请假',
     tags: ['细心', '合作意识强'],
     note: '因病请假中，预计本周内返校。',
-    profile: { base: 0.88, hw: 0.82, trend: -0.1, volat: 0.08 },
+    profile: { base: 0.88, trend: -0.1, volat: 0.08 },
   },
   {
     id: 'AI2024004',
@@ -182,7 +154,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
     status: '在读',
     tags: ['逻辑性强', '独立思考'],
     note: '学习状态稳定，逻辑类内容表现突出。',
-    profile: { base: 0.92, hw: 0.9, trend: 0.02, volat: 0.05 },
+    profile: { base: 0.92, trend: 0.02, volat: 0.05 },
   },
   {
     id: 'AI2024005',
@@ -194,7 +166,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
     status: '休学',
     tags: ['基础扎实'],
     note: '因家庭原因休学，学籍保留。',
-    profile: { base: 0.6, hw: 0.55, trend: 0, volat: 0.05 },
+    profile: { base: 0.6, trend: 0, volat: 0.05 },
   },
   {
     id: 'AI2024006',
@@ -206,7 +178,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
     status: '在读',
     tags: ['自律性强', '知识掌握扎实'],
     note: '各项指标持续领先。',
-    profile: { base: 0.95, hw: 0.93, trend: 0.05, volat: 0.04 },
+    profile: { base: 0.95, trend: 0.05, volat: 0.04 },
   },
   {
     id: 'AI2024007',
@@ -218,7 +190,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
     status: '在读',
     tags: ['情绪波动', '出勤不稳定'],
     note: '近三周多次缺勤，已触发流失风险预警。',
-    profile: { base: 0.55, hw: 0.48, trend: -0.42, volat: 0.14 },
+    profile: { base: 0.55, trend: -0.42, volat: 0.14 },
   },
   {
     id: 'AI2024008',
@@ -230,7 +202,7 @@ const STUDENTS: Array<Student & { profile: Profile }> = [
     status: '毕业',
     tags: ['结业优秀'],
     note: '已完成全部课程结业。',
-    profile: { base: 0.9, hw: 0.88, trend: 0.03, volat: 0.05 },
+    profile: { base: 0.9, trend: 0.03, volat: 0.05 },
   },
 ]
 
@@ -479,7 +451,7 @@ async function seed() {
     }
 
     // P5: 学籍卡沟通记录（learning≥2 且 life≥1 时不补，幂等）
-    const existingRecords = store.listCardRecords(student.id)
+    const existingRecords = store.listCardRecords(student.id).records
     let learningCount = existingRecords.filter((r) => r.kind === 'learning').length
     let lifeCount = existingRecords.filter((r) => r.kind === 'life').length
     for (const c of CARD_SEED[student.id] || []) {

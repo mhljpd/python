@@ -24,7 +24,8 @@ export async function api<T>(
   opts: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(opts.headers)
-  if (!headers.has('Content-Type') && opts.body) {
+  const isFormData = opts.body instanceof FormData
+  if (!isFormData && !headers.has('Content-Type') && opts.body) {
     headers.set('Content-Type', 'application/json')
   }
   const token = getToken()
