@@ -14,13 +14,13 @@ export function roleNeedsClasses(role: Role): boolean {
 export type EnrollmentStatus = '在读' | '请假' | '休学' | '毕业' | '退学'
 export type LearningStateLevel =
   | '正常'
-  | '预警'
-  | '流失风险'
+  | '试听'
+  | '流失'
+  | '毕业'
   | '已暂停'
   | '已结班'
   | '不考核'
 export type Attendance = '出勤' | '迟到' | '请假' | '缺勤'
-export type HomeworkStatus = '已提交' | '迟交' | '缺交'
 
 export interface UserPublic {
   id: string
@@ -58,6 +58,8 @@ export interface Student {
   contractDate?: string
   /** 未签约原因 */
   notContractReason?: string
+  /** 合并后的问卷快照（JSON 对象） */
+  survey?: Record<string, unknown>
   tags: string[]
   personality?: {
     type: string
@@ -80,6 +82,8 @@ export interface CardRecord {
   content: string
   createdAt: string
   createdBy?: string
+  /** 记录人类型：讲师 / 助教 / 班主任 / 教研组 */
+  recorderType?: string
 }
 
 export interface DailyLog {
@@ -87,20 +91,8 @@ export interface DailyLog {
   date: string
   weekday: string
   attendance: Attendance
-  durationMin: number
-  homework: HomeworkStatus
-  hwScore: number | null
-  classPerf: number
   comment: string
   activity: number
-}
-
-export interface RadarScores {
-  attendance: number
-  homework: number
-  participation: number
-  mastery: number
-  progress: number
 }
 
 export interface AlertHit {
@@ -123,8 +115,6 @@ export interface StateEvent {
 }
 
 export interface RuleMetrics {
-  radar: RadarScores
-  composite: number
   alerts: AlertHit[]
   state: LearningState
 }
@@ -142,10 +132,10 @@ export interface StudentAiContext {
     major?: string
     contracted?: string
     contractFeedback?: string
+    /** 学员答问卷合并后的调研数据（survey_json），注入供 AI 分析使用 */
+    survey?: Record<string, unknown>
   }
   metrics: {
-    radar: RadarScores
-    composite: number
     state: LearningStateLevel
     alertsHit: string[]
     alertsDetail: AlertHit[]
@@ -153,11 +143,7 @@ export interface StudentAiContext {
   recentLogs: Array<{
     date: string
     attendance: Attendance
-    homework: HomeworkStatus
-    hwScore: number | null
-    classPerf: number
     comment: string
-    activity: number
   }>
   /** 学籍卡学习态度 / 学勤沟通记录摘要 */
   cardRecords?: Array<{
@@ -178,6 +164,22 @@ export interface AiProfileResult {
   riskNarrative: string
   suggestedActions: string[]
   confidence: 'high' | 'medium' | 'low'
+  /** 教学难度分类：正常 / 特殊 */
+  studentCategory: '正常' | '特殊'
+  /** 教学应对策略 */
+  teachingStrategy: string
+  /** 付费倾向：正常 / 需关注 / 缴费困难 */
+  paymentLevel: '正常' | '需关注' | '缴费困难'
+  /** 缴费/签约判定依据 */
+  paymentReason: string
+  /** 付费转化应对策略 */
+  paymentStrategy: string
+  /** 按角色分工：班主任（签约与家长对接） */
+  homeroomStrategy: string
+  /** 讲师（教学） */
+  instructorStrategy: string
+  /** 助教（1对1教学） */
+  assistantStrategy: string
 }
 
 export interface AiProfileRecord extends AiProfileResult {
@@ -188,8 +190,68 @@ export interface AiProfileRecord extends AiProfileResult {
   createdAt: string
 }
 
+/** 班级分析中单名学生结果（含是否成功兜底） */
+export interface ClassStudentResult extends AiProfileResult {
+  id: string
+  name: string
+  /** 是否成功生成本次结果（LLM 缺失/非法时由后端兜底为 false） */
+  ok: boolean
+}
+
+/** 班级级学员分析快照（一次一键分析的全班结果，入库留档） */
+export interface ClassAnalysisSnapshot {
+  className: string
+  total: number
+  ok: number
+  generatedAt: string
+  model: string
+  promptVersion: string
+  distribution: {
+    studentCategory: { 正常: number; 特殊: number }
+    paymentLevel: { 正常: number; 需关注: number; 缴费困难: number }
+  }
+  /* 重点风险名单：学习状态为流失，或付费倾向为缴费困难的学生 */
+  riskStudents: Array<{ id: string; name: string; level: string }>
+  students: ClassStudentResult[]
+}
+
+export interface ClassAnalysisRecord {
+  id: number
+  className: string
+  snapshot: ClassAnalysisSnapshot
+  createdAt: string
+}
+
 export interface StudentDetail {
   student: Student
   metrics: RuleMetrics | null
   aiProfile: AiProfileRecord | null
+}
+
+/* ============================= 内置问卷模块 ============================= */
+
+/** 固定表单字段定义（后端下发，前端据此渲染） */
+export interface SurveyField {
+  key: string
+  section: string
+  /** 展示标签 */
+  label: string
+  type: 'text' | 'select' | 'number' | 'date' | 'textarea' | 'radio' | 'checkbox'
+  options?: string[]
+  required?: boolean
+  /** 与学籍档案重叠的字段名（合并时写入该档案列） */
+  overlap?: string
+  placeholder?: string
+}
+
+/** 问卷提交记录 */
+export interface SurveySubmission {
+  id: number
+  className: string
+  studentName: string
+  data: Record<string, unknown>
+  mergedStudentId?: string
+  status: 'pending' | 'merged'
+  submittedAt: string
+  mergedAt?: string
 }

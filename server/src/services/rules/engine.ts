@@ -1,61 +1,50 @@
 import type {
   AlertHit,
   DailyLog,
-  EnrollmentStatus,
   LearningState,
-  RadarScores,
+  LearningStateLevel,
   RuleMetrics,
   Student,
 } from '../../types.js'
 
-function clamp(n: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, n))
-}
+const ALLOWED_STATES: LearningStateLevel[] = ['试听', '正常', '流失', '毕业']
 
-export function computeRadar(logs: DailyLog[]): RadarScores {
-  const n = logs.length || 1
-  const presentDays = logs.filter(
-    (l) => l.attendance === '出勤' || l.attendance === '迟到',
-  ).length
-  const submitted = logs.filter((l) => l.homework === '已提交').length
-  const lateHw = logs.filter((l) => l.homework === '迟交').length
-  const scored = logs.filter((l) => l.hwScore != null)
-  const homeworkScore = Math.round(((submitted + lateHw * 0.5) / n) * 100)
-  // 无作业分数时不按 0 计入掌握度，改用作业完成度，避免误触发预警
-  const mastery = scored.length
-    ? Math.round(
-        scored.reduce((a, l) => a + (l.hwScore as number), 0) / scored.length,
-      )
-    : homeworkScore
-  const avgPerf = logs.length
-    ? logs.reduce((a, l) => a + l.classPerf, 0) / logs.length
-    : 0
-
-  const half = Math.floor(logs.length / 2)
-  const first = logs.slice(0, half)
-  const second = logs.slice(half)
-  const avgAct = (arr: DailyLog[]) =>
-    arr.length ? arr.reduce((a, l) => a + l.activity, 0) / arr.length : 0
-  const slope = avgAct(second) - avgAct(first)
-  const progress = clamp(50 + slope * 1.8, 5, 98)
-
-  return {
-    attendance: Math.round((presentDays / n) * 100),
-    homework: homeworkScore,
-    participation: Math.round(avgPerf),
-    mastery,
-    progress: Math.round(progress),
+/** 学习状态手动标记，无学籍判定；level -> 展示色 */
+export function learningStateColor(level: LearningStateLevel): LearningState['color'] {
+  switch (level) {
+    case '正常':
+    case '试听':
+      return 'ok'
+    case '流失':
+      return 'risk'
+    case '毕业':
+      return 'accent'
+    default:
+      return 'gray'
   }
 }
 
-export function computeComposite(r: RadarScores): number {
-  return Math.round(
-    r.attendance * 0.25 +
-      r.homework * 0.25 +
-      r.participation * 0.2 +
-      r.mastery * 0.2 +
-      r.progress * 0.1,
-  )
+/** 独立于学习状态之外的「签约流失风险」判定（不覆盖手动学习状态） */
+export function computeContractRisk(input: {
+  contracted: string | null | undefined
+  enrollDate: string | null | undefined
+  now?: Date
+}): { risk: boolean; daysEnrolled: number } {
+  const now = input.now ?? new Date()
+  // 已签约 → 无流失风险
+  if (input.contracted === '是') {
+    return { risk: false, daysEnrolled: 0 }
+  }
+  // 计算入学至今的天数
+  let days = 0
+  if (input.enrollDate) {
+    const e = new Date(input.enrollDate + 'T00:00:00')
+    if (!Number.isNaN(e.getTime())) {
+      days = Math.floor((now.getTime() - e.getTime()) / 86400000)
+    }
+  }
+  // 未签约且入学超过 7 天（试听期结束未续费）→ 流失风险；7 天内视为试听期不标风险
+  return { risk: days > 7, daysEnrolled: days }
 }
 
 export function computeAlerts(logs: DailyLog[]): AlertHit[] {
@@ -73,11 +62,6 @@ export function computeAlerts(logs: DailyLog[]): AlertHit[] {
     }
   }
 
-  const hw7Rate = recent7.length
-    ? recent7.filter((l) => l.homework === '已提交').length / recent7.length
-    : 1
-  const missHw2 =
-    logs.length >= 2 && logs.slice(-2).every((l) => l.homework === '缺交')
   const abnormal3 = recent3.filter(
     (l) => l.attendance === '缺勤' || l.attendance === '请假',
   ).length
@@ -92,16 +76,6 @@ export function computeAlerts(logs: DailyLog[]): AlertHit[] {
           : '近窗口内无连续缺勤情况',
     },
     {
-      rule: '近7天作业完成率低于60%',
-      hit: hw7Rate < 0.6,
-      detail: `近7天作业完成率 ${Math.round(hw7Rate * 100)}%`,
-    },
-    {
-      rule: '连续2次作业缺交',
-      hit: missHw2,
-      detail: missHw2 ? '最近两次作业均未提交' : '未触发连续缺交情况',
-    },
-    {
       rule: '近3天出勤异常（请假/缺勤）',
       hit: abnormal3 >= 2,
       detail: `近3天出勤异常 ${abnormal3} 次`,
@@ -109,56 +83,27 @@ export function computeAlerts(logs: DailyLog[]): AlertHit[] {
   ]
 }
 
-function enrollmentStateOverride(status: EnrollmentStatus): LearningState | null {
-  if (status === '休学') return { level: '已暂停', color: 'gray' }
-  if (status === '毕业') return { level: '已结班', color: 'gray' }
-  if (status === '请假' || status === '退学') {
-    return { level: '不考核', color: 'gray' }
-  }
-  return null
-}
-
+// 学习状态为手动标记：不再根据学籍（在读/休学）或出勤预警自动判定流失
 export function computeState(
-  status: EnrollmentStatus,
-  radar: RadarScores,
-  alerts: AlertHit[],
+  currentState?: LearningState | null,
 ): LearningState {
-  const override = enrollmentStateOverride(status)
-  if (override) return override
-
-  const hits = alerts.filter((a) => a.hit).length
-  const composite = computeComposite(radar)
-
-  if (hits >= 2 || composite < 58) return { level: '流失风险', color: 'risk' }
-  if (hits >= 1 || composite < 72) return { level: '预警', color: 'warn' }
+  if (currentState && ALLOWED_STATES.includes(currentState.level)) {
+    return currentState
+  }
   return { level: '正常', color: 'ok' }
 }
 
-export function runRuleEngine(student: Student, logs: DailyLog[]): RuleMetrics {
+export function runRuleEngine(
+  student: Student,
+  logs: DailyLog[],
+  currentState?: LearningState | null,
+): RuleMetrics {
   // 无每日学习记录时不做风险判定，避免空数据被算成「流失风险」
   if (!logs.length) {
     return {
-      radar: {
-        attendance: 0,
-        homework: 0,
-        participation: 0,
-        mastery: 0,
-        progress: 0,
-      },
-      composite: 0,
       alerts: [
         {
           rule: '连续3天缺勤',
-          hit: false,
-          detail: '暂无每日学习记录，未评估',
-        },
-        {
-          rule: '近7天作业完成率低于60%',
-          hit: false,
-          detail: '暂无每日学习记录，未评估',
-        },
-        {
-          rule: '连续2次作业缺交',
           hit: false,
           detail: '暂无每日学习记录，未评估',
         },
@@ -168,32 +113,22 @@ export function runRuleEngine(student: Student, logs: DailyLog[]): RuleMetrics {
           detail: '暂无每日学习记录，未评估',
         },
       ],
-      state:
-        enrollmentStateOverride(student.status) || {
-          level: '正常',
-          color: 'ok',
-        },
+      state: computeState(currentState),
     }
   }
 
-  const radar = computeRadar(logs)
-  const composite = computeComposite(radar)
   const alerts = computeAlerts(logs)
-  const state = computeState(student.status, radar, alerts)
-  return { radar, composite, alerts, state }
+  const state = computeState(currentState)
+  return { alerts, state }
 }
 
-/** 根据出勤/作业/课堂表现估算活跃度 */
+/** 根据出勤估算活跃度（作业/课堂已不再采集，仅看出勤） */
 export function computeActivity(input: {
   attendance: DailyLog['attendance']
-  homework: DailyLog['homework']
-  classPerf: number
 }): number {
-  const { attendance, homework, classPerf } = input
+  const { attendance } = input
   if (attendance === '缺勤') return 5
-  const base =
-    (attendance === '出勤' ? 40 : attendance === '迟到' ? 30 : 10) +
-    (homework === '已提交' ? 30 : homework === '迟交' ? 15 : 0) +
-    classPerf * 0.3
-  return clamp(Math.round(base), 0, 100)
+  if (attendance === '出勤') return 70
+  if (attendance === '迟到') return 60
+  return 40
 }

@@ -6,10 +6,10 @@ import { authRouter, usersRouter } from './routes/auth.js'
 import { classesRouter } from './routes/classes.js'
 import { settingsRouter } from './routes/settings.js'
 import { createStudentsRouter } from './routes/students.js'
+import { surveyRouter } from './routes/survey.js'
 
 const pipelineDeps = {
   getLlm: () => createLlmClient(),
-  getAiCooldownHours: () => resolveLlmSettings().cooldownHours,
 }
 
 const app = express()
@@ -33,6 +33,7 @@ app.use('/api/auth', authRouter)
 app.use('/api/users', usersRouter)
 app.use('/api/classes', classesRouter)
 app.use('/api', settingsRouter)
+app.use('/api', surveyRouter)
 app.use('/api', createStudentsRouter(pipelineDeps))
 
 app.use(

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import { classesApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { AdminNavLinks } from '../components/AdminNavLinks'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { useToast } from '../components/Toast'
 
@@ -130,7 +129,11 @@ export function AdminClassesPage() {
             <p>维护班级主数据，供建档与教师绑定</p>
           </div>
         </div>
-        <AdminNavLinks active="classes" />
+        <div className="top-actions" style={{ marginLeft: 'auto' }}>
+          <Link className="btn-ghost" to="/">
+            返回工作台
+          </Link>
+        </div>
       </div>
       <div className="detail-inner" style={{ maxWidth: 900, margin: '0 auto' }}>
         <div className="card">

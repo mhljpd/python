@@ -1,5 +1,6 @@
 import type { StudentBasicFormValue } from './studentForm'
 import { DateField } from './DateField'
+import { TagInput } from './TagInput'
 
 /** 学籍卡字段，视觉与系统深色卡片/表单一致 */
 export function StudentBasicFields({
@@ -109,6 +110,13 @@ export function StudentBasicFields({
             <DateField
               value={form.leaveClassDate}
               onChange={(leaveClassDate) => set({ leaveClassDate })}
+            />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label>标签（回车添加）</label>
+            <TagInput
+              tags={form.tags}
+              onChange={(tags) => set({ tags })}
             />
           </div>
         </div>

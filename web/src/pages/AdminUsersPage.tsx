@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import { usersApi, dataApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { AdminNavLinks } from '../components/AdminNavLinks'
 import { useToast } from '../components/Toast'
 import { ROLE_LABELS, roleNeedsClasses, type Role, type User } from '../types'
 
@@ -106,7 +105,11 @@ export function AdminUsersPage() {
             <p>账号列表 · 班主任 / 讲师 / 助教按班级隔离</p>
           </div>
         </div>
-        <AdminNavLinks active="users" />
+        <div className="top-actions" style={{ marginLeft: 'auto' }}>
+          <Link className="btn-ghost" to="/">
+            返回工作台
+          </Link>
+        </div>
       </div>
 
       <div className="detail-inner" style={{ maxWidth: 960, margin: '0 auto' }}>

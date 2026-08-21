@@ -21,6 +21,8 @@ export type StudentBasicFormValue = {
   contracted: '' | '是' | '否'
   contractDate: string
   notContractReason: string
+  /** 标签 */
+  tags: string[]
 }
 
 export const EMPTY_STUDENT_FORM = (className = ''): StudentBasicFormValue => ({
@@ -39,6 +41,7 @@ export const EMPTY_STUDENT_FORM = (className = ''): StudentBasicFormValue => ({
   contracted: '',
   contractDate: '',
   notContractReason: '',
+  tags: [],
 })
 
 export function studentToForm(s: {
@@ -57,6 +60,7 @@ export function studentToForm(s: {
   contracted?: '' | '是' | '否'
   contractDate?: string
   notContractReason?: string
+  tags?: string[]
 }): StudentBasicFormValue {
   return {
     id: s.id,
@@ -74,6 +78,7 @@ export function studentToForm(s: {
     contracted: s.contracted === '是' || s.contracted === '否' ? s.contracted : '',
     contractDate: s.contractDate || '',
     notContractReason: s.notContractReason || '',
+    tags: s.tags || [],
   }
 }
 
@@ -96,6 +101,7 @@ export function formToStudentPayload(
     contracted: form.contracted,
     contractDate: form.contractDate || undefined,
     notContractReason: form.notContractReason.trim() || undefined,
+    tags: form.tags,
   }
 
   // 新建默认不传学号，由后端自动生成

@@ -7,6 +7,8 @@ import { AdminUsersPage } from './pages/AdminUsersPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 import { WorkspacePage } from './pages/WorkspacePage'
+import { SurveyPage } from './pages/SurveyPage'
+import { SurveyCollectPage } from './pages/SurveyCollectPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
@@ -42,6 +44,15 @@ export default function App() {
         <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/survey/:token" element={<SurveyPage />} />
+        <Route
+          path="/survey/collect"
+          element={
+            <RequireAuth>
+              <SurveyCollectPage />
+            </RequireAuth>
+          }
+        />
         <Route
           path="/"
           element={
