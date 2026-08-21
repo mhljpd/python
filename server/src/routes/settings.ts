@@ -26,7 +26,6 @@ settingsRouter.get('/settings/ai', (_req: AuthRequest, res) => {
       source: s.source,
       baseUrl: s.baseUrl,
       model: s.model,
-      cooldownHours: s.cooldownHours,
       hasApiKey: Boolean(s.apiKey),
       apiKeyMasked: maskApiKey(s.apiKey),
       protocol: 'openai-compatible',
@@ -63,10 +62,6 @@ settingsRouter.put('/settings/ai', (req: AuthRequest, res) => {
   const baseUrl =
     typeof body.baseUrl === 'string' ? body.baseUrl.trim() : undefined
   const model = typeof body.model === 'string' ? body.model.trim() : undefined
-  const cooldownHours =
-    body.cooldownHours === undefined || body.cooldownHours === ''
-      ? undefined
-      : Number(body.cooldownHours)
 
   if (baseUrl !== undefined && !baseUrl) {
     return res.status(400).json({
@@ -80,22 +75,12 @@ settingsRouter.put('/settings/ai', (req: AuthRequest, res) => {
       error: { code: 'VALIDATION', message: '模型名不能为空' },
     })
   }
-  if (
-    cooldownHours !== undefined &&
-    (!Number.isFinite(cooldownHours) || cooldownHours < 0)
-  ) {
-    return res.status(400).json({
-      ok: false,
-      error: { code: 'VALIDATION', message: '冷却小时数无效' },
-    })
-  }
 
   store.saveLlmSettings({
     clearApiKey,
     apiKey: clearApiKey ? undefined : apiKey,
     baseUrl,
     model,
-    cooldownHours,
   })
 
   const s = resolveLlmSettings()
@@ -106,7 +91,6 @@ settingsRouter.put('/settings/ai', (req: AuthRequest, res) => {
       source: s.source,
       baseUrl: s.baseUrl,
       model: s.model,
-      cooldownHours: s.cooldownHours,
       hasApiKey: Boolean(s.apiKey),
       apiKeyMasked: maskApiKey(s.apiKey),
     },

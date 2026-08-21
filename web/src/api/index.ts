@@ -3,8 +3,11 @@ import type {
   AiProfile,
   CardRecord,
   CardRecordKind,
+  ClassAnalysisRecord,
+  ClassAnalysisSnapshot,
   DailyLog,
   Kpis,
+  PaginatedCardRecords,
   Role,
   RuleMetrics,
   Student,
@@ -82,7 +85,6 @@ export type AiSettings = {
   source: 'db' | 'env'
   baseUrl: string
   model: string
-  cooldownHours: number
   hasApiKey: boolean
   apiKeyMasked: string
   protocol: string
@@ -101,7 +103,6 @@ export const settingsApi = {
     apiKey?: string
     baseUrl?: string
     model?: string
-    cooldownHours?: number
     clearApiKey?: boolean
   }) =>
     api<Omit<AiSettings, 'presets' | 'protocol' | 'endpoint'>>('/api/settings/ai', {
@@ -119,11 +120,12 @@ export const dataApi = {
     api<Kpis>(`/api/kpis${className ? `?className=${encodeURIComponent(className)}` : ''}`),
   /** 下拉班级：教师仅自己的班 */
   classes: () => classesApi.list(),
-  students: (params: { q?: string; className?: string; status?: string }) => {
+  students: (params: { q?: string; className?: string; status?: string; state?: string }) => {
     const qs = new URLSearchParams()
     if (params.q) qs.set('q', params.q)
     if (params.className) qs.set('className', params.className)
     if (params.status) qs.set('status', params.status)
+    if (params.state) qs.set('state', params.state)
     const s = qs.toString()
     return api<StudentListItem[]>(`/api/students${s ? `?${s}` : ''}`)
   },
@@ -147,10 +149,6 @@ export const dataApi = {
     date: string,
     body: {
       attendance: string
-      durationMin?: number
-      homework: string
-      hwScore?: number | null
-      classPerf?: number
       comment?: string
     },
   ) =>
@@ -165,9 +163,34 @@ export const dataApi = {
     }),
   analyze: (id: string) =>
     api<AiProfile>(`/api/students/${id}/analyze`, { method: 'POST' }),
-  cardRecords: (id: string, kind?: CardRecordKind) => {
-    const qs = kind ? `?kind=${kind}` : ''
-    return api<CardRecord[]>(`/api/students/${id}/card-records${qs}`)
+  setLearningState: (id: string, level: string) =>
+    api<{ level: string; color: string }>(`/api/students/${id}/learning-state`, {
+      method: 'PATCH',
+      body: JSON.stringify({ level }),
+    }),
+  analyzeBatch: (className?: string, runId?: string) =>
+    api<{
+      runId: string
+      total: number
+      succeeded: number
+      failed: number
+      risky: Array<{ id: string; name: string; level: string }>
+      cancelled: boolean
+      snapshot: ClassAnalysisSnapshot
+    }>('/api/students/analyze-batch', {
+      method: 'POST',
+      body: JSON.stringify({ className: className || '', runId: runId || '' }),
+    }),
+  cancelAnalyzeBatch: (runId: string) =>
+    api<{ cancelled: boolean }>('/api/students/analyze-batch/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ runId }),
+    }),
+  classAnalyses: (className: string, limit = 20) =>
+    api<ClassAnalysisRecord[]>(`/api/classes/${encodeURIComponent(className)}/analyses?limit=${limit}`),
+  cardRecords: (id: string, kind?: CardRecordKind, page = 1, pageSize = 10) => {
+    const qs = kind ? `?kind=${kind}&page=${page}&pageSize=${pageSize}` : `?page=${page}&pageSize=${pageSize}`
+    return api<PaginatedCardRecords>(`/api/students/${id}/card-records${qs}`)
   },
   createCardRecord: (
     id: string,
@@ -177,6 +200,7 @@ export const dataApi = {
       location?: string
       participants?: string
       content: string
+      recorderType?: string
     },
   ) =>
     api<CardRecord>(`/api/students/${id}/card-records`, {
@@ -185,4 +209,12 @@ export const dataApi = {
     }),
   deleteCardRecord: (id: string, recordId: number) =>
     api(`/api/students/${id}/card-records/${recordId}`, { method: 'DELETE' }),
+  importStudents: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return api<{ className: string; imported: number; skipped: number; errors: Array<{ row: number; name: string; error: string }> }>(
+      '/api/students/import',
+      { method: 'POST', body: fd },
+    )
+  },
 }

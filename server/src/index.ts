@@ -9,7 +9,6 @@ import { createStudentsRouter } from './routes/students.js'
 
 const pipelineDeps = {
   getLlm: () => createLlmClient(),
-  getAiCooldownHours: () => resolveLlmSettings().cooldownHours,
 }
 
 const app = express()

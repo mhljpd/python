@@ -100,10 +100,6 @@ export function BatchAttendanceModal({ classes, defaultClassName, onClose, onSav
         try {
           await dataApi.upsertLog(r.id, date, {
             attendance: r.attendance,
-            homework: '已提交',
-            durationMin: 0,
-            hwScore: null,
-            classPerf: 0,
             comment: '',
           })
           okCount++

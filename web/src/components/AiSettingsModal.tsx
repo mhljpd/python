@@ -13,7 +13,6 @@ export function AiSettingsModal({ onClose }: { onClose: () => void }) {
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
-  const [cooldownHours, setCooldownHours] = useState(24)
   const [okMsg, setOkMsg] = useState('')
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -24,7 +23,6 @@ export function AiSettingsModal({ onClose }: { onClose: () => void }) {
     setData(s)
     setBaseUrl(s.baseUrl)
     setModel(s.model)
-    setCooldownHours(s.cooldownHours)
     setApiKey('')
   }, [])
 
@@ -51,7 +49,6 @@ export function AiSettingsModal({ onClose }: { onClose: () => void }) {
         apiKey: apiKey.trim() || undefined,
         baseUrl: baseUrl.trim(),
         model: model.trim(),
-        cooldownHours,
       })
       setApiKey('')
       setOkMsg(
@@ -162,16 +159,6 @@ export function AiSettingsModal({ onClose }: { onClose: () => void }) {
             onChange={(e) => setModel(e.target.value)}
             placeholder="deepseek-chat"
             required
-          />
-        </div>
-        <div className="field">
-          <label>自动分析冷却（小时）</label>
-          <input
-            type="number"
-            min={0}
-            step={1}
-            value={cooldownHours}
-            onChange={(e) => setCooldownHours(Number(e.target.value))}
           />
         </div>
 
