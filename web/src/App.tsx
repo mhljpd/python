@@ -7,6 +7,9 @@ import { AdminUsersPage } from './pages/AdminUsersPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
 import { WorkspacePage } from './pages/WorkspacePage'
+import { SurveyPage } from './pages/SurveyPage'
+import { SurveyCollectPage } from './pages/SurveyCollectPage'
+import { AppLayout } from './components/AppLayout'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
@@ -35,6 +38,30 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
   return children
 }
 
+function RequireRole({
+  children,
+  roles,
+}: {
+  children: React.ReactNode
+  roles: Array<'admin' | 'homeroom' | 'lecturer' | 'assistant'>
+}) {
+  const { user, loading } = useAuth()
+  if (loading) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card">加载中…</div>
+      </div>
+    )
+  }
+  if (!user) return <Navigate to="/login" replace />
+  if (!roles.includes(user.role as never)) return <Navigate to="/" replace />
+  return children
+}
+
+function WithAppLayout({ children }: { children: React.ReactNode }) {
+  return <AppLayout>{children}</AppLayout>
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -43,10 +70,23 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route
+          path="/survey/collect"
+          element={
+            <RequireRole roles={['admin', 'homeroom']}>
+              <WithAppLayout>
+                <SurveyCollectPage />
+              </WithAppLayout>
+            </RequireRole>
+          }
+        />
+        <Route path="/survey/:token" element={<SurveyPage />} />
+        <Route
           path="/"
           element={
             <RequireAuth>
-              <WorkspacePage />
+              <WithAppLayout>
+                <WorkspacePage />
+              </WithAppLayout>
             </RequireAuth>
           }
         />
@@ -54,7 +94,9 @@ export default function App() {
           path="/admin/users"
           element={
             <RequireAdmin>
-              <AdminUsersPage />
+              <WithAppLayout>
+                <AdminUsersPage />
+              </WithAppLayout>
             </RequireAdmin>
           }
         />
@@ -62,7 +104,9 @@ export default function App() {
           path="/admin/classes"
           element={
             <RequireAdmin>
-              <AdminClassesPage />
+              <WithAppLayout>
+                <AdminClassesPage />
+              </WithAppLayout>
             </RequireAdmin>
           }
         />

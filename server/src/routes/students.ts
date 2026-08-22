@@ -1,4 +1,6 @@
 import { Router } from 'express'
+import multer from 'multer'
+import { createRequire } from 'module'
 import { asyncHandler } from '../middleware/asyncHandler.js'
 import {
   allowedClassesOf,
@@ -7,21 +9,27 @@ import {
   type AuthRequest,
 } from '../middleware/auth.js'
 import * as store from '../repos/store.js'
-import { computeActivity } from '../services/rules/engine.js'
+import { computeActivity, computeContractRisk, initialLearningStateFromImport, learningStateColor } from '../services/rules/engine.js'
 import {
   refreshStudentPipeline,
+  runAiForClass,
   runAiForStudent,
   type PipelineDeps,
 } from '../services/pipeline.js'
+import { LEGACY_ENROLLMENT_STATUS } from '../types.js'
 import type {
   Attendance,
   CardRecordKind,
+  ClassAnalysisSnapshot,
   DailyLog,
-  HomeworkStatus,
+  LearningStateLevel,
   Student,
 } from '../types.js'
 
 const WEEKDAY = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+/** 批量分析运行注册表：runId -> 取消标记，用于「终止分析」 */
+const batchRuns = new Map<string, { cancelled: boolean }>()
 
 function weekdayOf(dateStr: string) {
   const d = new Date(dateStr + 'T12:00:00')
@@ -54,9 +62,10 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
     const q = typeof req.query.q === 'string' ? req.query.q : undefined
     const className =
       typeof req.query.className === 'string' ? req.query.className : undefined
-    const status =
-      typeof req.query.status === 'string' ? req.query.status : undefined
-    const list = store.listStudents({ q, className, status, allowedClasses: allowed })
+    const stateLevel =
+      typeof req.query.state === 'string' ? req.query.state : undefined
+    const list = store.listStudents({ q, className, stateLevel, allowedClasses: allowed })
+    const anomalies = store.listRecentAttendanceAnomalies(14)
     res.json({
       ok: true,
       data: list.map((s) => ({
@@ -67,10 +76,15 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
           age: s.age,
           className: s.className,
           enrollDate: s.enrollDate,
-          status: s.status,
           tags: s.tags,
+          note: s.note ?? null,
         },
         metrics: s.metrics,
+        anomalies: anomalies.get(s.id) || [],
+        contractRisk: computeContractRisk({
+          contracted: s.contracted,
+          enrollDate: s.enrollDate,
+        }).risk,
       })),
     })
   })
@@ -120,7 +134,7 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       age: Number(body.age) || 0,
       className: body.className.trim(),
       enrollDate: body.enrollDate || new Date().toISOString().slice(0, 10),
-      status: body.status || '在读',
+      status: LEGACY_ENROLLMENT_STATUS,
       phone: body.phone,
       note: body.note,
       education: body.education,
@@ -135,7 +149,46 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       personality: body.personality,
     }
     store.upsertStudent(student)
+    const initState = initialLearningStateFromImport({ contracted: student.contracted })
+    store.setStudentState(id, initState.level, initState.color)
     res.json({ ok: true, data: student })
+  })
+
+  // 手动标记学习状态（试听/正常/流失/毕业）
+  router.patch('/students/:id/learning-state', (req: AuthRequest, res) => {
+    const cur = store.getStudent(req.params.id)
+    if (!cur) {
+      return res.status(404).json({
+        ok: false,
+        error: { code: 'NOT_FOUND', message: '学生不存在' },
+      })
+    }
+    if (!canAccessStudent(req.user!, cur.className)) {
+      return res.status(403).json({
+        ok: false,
+        error: { code: 'FORBIDDEN', message: '无权修改该学生' },
+      })
+    }
+    const level = typeof req.body?.level === 'string' ? req.body.level.trim() : ''
+    const ALLOWED = ['试听', '正常', '流失', '毕业', '休学']
+    if (!ALLOWED.includes(level)) {
+      return res.status(400).json({
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: `level 须为以下之一：${ALLOWED.join('/')}`,
+        },
+      })
+    }
+    const color = learningStateColor(level as LearningStateLevel)
+    store.setStudentState(cur.id, level as LearningStateLevel, color)
+    store.appendStateEvent({
+      studentId: cur.id,
+      date: new Date().toISOString().slice(0, 10),
+      text: `学习状态手动标记为「${level}」`,
+      toLevel: level as LearningStateLevel,
+    })
+    res.json({ ok: true, data: { level, color } })
   })
 
   router.get('/students/:id', (req: AuthRequest, res) => {
@@ -182,8 +235,6 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
     }
     const body = req.body as Partial<Student>
 
-    // 字段清洗：与 POST /students 的归一化规则对齐，防止脏值直接落库
-    const ENROLL_STATUSES = ['在读', '请假', '休学', '毕业', '退学']
     const patch: Partial<Student> = {}
     if (body.name !== undefined) {
       const name = String(body.name).trim()
@@ -208,11 +259,6 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
         })
       }
       patch.className = cn
-    }
-    if (body.status !== undefined) {
-      patch.status = (ENROLL_STATUSES.includes(body.status)
-        ? body.status
-        : '在读') as Student['status']
     }
     if (body.contracted !== undefined) {
       patch.contracted = body.contracted === '是' || body.contracted === '否' ? body.contracted : ''
@@ -303,36 +349,23 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
     const date = req.params.date
     const body = req.body as {
       attendance?: Attendance
-      durationMin?: number
-      homework?: HomeworkStatus
-      hwScore?: number | null
-      classPerf?: number
       comment?: string
     }
 
-    if (!body.attendance || !body.homework) {
+    if (!body.attendance) {
       return res.status(400).json({
         ok: false,
-        error: { code: 'BAD_REQUEST', message: '出勤与作业状态必填' },
+        error: { code: 'BAD_REQUEST', message: '出勤状态必填' },
       })
     }
 
-    const classPerf = Number(body.classPerf) || 0
     const log: DailyLog = {
       studentId: cur.id,
       date,
       weekday: weekdayOf(date),
       attendance: body.attendance,
-      durationMin: Number(body.durationMin) || 0,
-      homework: body.homework,
-      hwScore: body.hwScore ?? null,
-      classPerf,
       comment: body.comment || '',
-      activity: computeActivity({
-        attendance: body.attendance,
-        homework: body.homework,
-        classPerf,
-      }),
+      activity: computeActivity({ attendance: body.attendance }),
     }
     store.upsertLog(log)
 
@@ -347,6 +380,88 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       },
     })
   }))
+
+  // 一键分析：对指定班级（留空则为权限范围内全部）学生批量执行 AI 分析
+  router.post('/students/analyze-batch', async (req: AuthRequest, res) => {
+    const className =
+      typeof req.body?.className === 'string' ? req.body.className.trim() : ''
+    const runId =
+      typeof req.body?.runId === 'string' && req.body.runId.trim()
+        ? req.body.runId.trim()
+        : `run_${Date.now()}`
+    if (className && !canAccessStudent(req.user!, className)) {
+      return res.status(403).json({
+        ok: false,
+        error: { code: 'FORBIDDEN', message: '无权分析该班级' },
+      })
+    }
+    const allowed = allowedClassesOf(req.user!)
+    const list = store.listStudents({
+      className: className || undefined,
+      allowedClasses: allowed,
+    })
+    if (!list.length) {
+      return res.status(400).json({
+        ok: false,
+        error: { code: 'BAD_REQUEST', message: '当前范围内没有可分析的学生' },
+      })
+    }
+
+    // 注册本次运行（单次 LLM 请求原子性强，「终止分析」主要用于前端探测状态）
+    const run = { cancelled: false }
+    batchRuns.set(runId, run)
+
+    try {
+      // 把全班学生数据打包进一次 LLM 请求，一次性输出全部学生画像并生成班级快照
+      const snapshot = await runAiForClass(pipelineDeps, list, req.user!.username)
+
+      res.json({
+        ok: true,
+        data: {
+          runId,
+          total: snapshot.total,
+          succeeded: snapshot.ok,
+          failed: snapshot.total - snapshot.ok,
+          cancelled: run.cancelled,
+          risky: snapshot.riskStudents,
+          snapshot,
+        },
+      })
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: {
+          code: 'AI_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+        },
+      })
+    } finally {
+      batchRuns.delete(runId)
+    }
+  })
+
+  // 班级分析历史：一键分析结果已入库留档，可按班级回看多次分析
+  router.get('/classes/:className/analyses', (req: AuthRequest, res) => {
+    const className = req.params.className
+    if (!canAccessStudent(req.user!, className)) {
+      return res.status(403).json({
+        ok: false,
+        error: { code: 'FORBIDDEN', message: '无权查看该班级的分析结果' },
+      })
+    }
+    const limit = Math.min(50, Number(req.query.limit ?? 20) || 20)
+    res.json({ ok: true, data: store.listClassAnalyses(className, limit) })
+  })
+
+  // 终止批量分析
+  router.post('/students/analyze-batch/cancel', (req: AuthRequest, res) => {
+    const runId =
+      typeof req.body?.runId === 'string' ? req.body.runId.trim() : ''
+    if (runId && batchRuns.has(runId)) {
+      batchRuns.get(runId)!.cancelled = true
+    }
+    res.json({ ok: true, data: { cancelled: true } })
+  })
 
   router.post('/students/:id/analyze', async (req: AuthRequest, res) => {
     const cur = store.getStudent(req.params.id)
@@ -429,7 +544,9 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
         error: { code: 'BAD_REQUEST', message: 'kind 须为 learning 或 life' },
       })
     }
-    res.json({ ok: true, data: store.listCardRecords(cur.id, kind) })
+    const page = req.query.page || '1'
+    const pageSize = req.query.pageSize || '10'
+    res.json({ ok: true, data: store.listCardRecords(cur.id, kind, Number(page), Number(pageSize)) })
   })
 
   router.post('/students/:id/card-records', (req: AuthRequest, res) => {
@@ -452,6 +569,7 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       location?: string
       participants?: string
       content?: string
+      recorderType?: string
     }
     if (!body.kind || (body.kind !== 'learning' && body.kind !== 'life')) {
       return res.status(400).json({
@@ -473,6 +591,7 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       participants: body.participants?.trim() || '',
       content: body.content.trim(),
       createdBy: req.user!.displayName,
+      recorderType: body.recorderType?.trim() || undefined,
     })
     res.json({ ok: true, data: record })
   })
@@ -539,6 +658,185 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
     }
     res.json({ ok: true, data: { deleted: true } })
   })
+
+  // ── 批量导入 ──
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (file.mimetype.includes('spreadsheet') || file.originalname.endsWith('.xlsx') || file.originalname.endsWith('.xls')) {
+        cb(null, true)
+      } else {
+        cb(new Error('仅支持 .xlsx / .xls 文件'))
+      }
+    },
+  })
+
+  router.post('/students/import', requireAuth, upload.single('file'), asyncHandler(async (req: AuthRequest, res) => {
+    if (!req.file) {
+      return res.status(400).json({ ok: false, error: { code: 'BAD_REQUEST', message: '请上传 Excel 文件' } })
+    }
+
+    const require_ = createRequire(import.meta.url)
+    const XLSX = require_('xlsx')
+    const wb = XLSX.read(req.file.buffer, { type: 'buffer' })
+    const ws = wb.Sheets[wb.SheetNames[0]]
+    const rows = XLSX.utils.sheet_to_json(ws, { defval: '', header: 1 }) as Array<Array<string | number>>
+
+    if (rows.length < 2) {
+      return res.status(400).json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Excel 文件内容为空或格式不正确' } })
+    }
+
+    // 从标题行解析班级名
+    const titleRow = String(rows[0]?.filter?.(Boolean)?.[0] || '')
+    const className = titleRow.replace(/学员名单.*$/, '').trim() || '未命名班级'
+
+    // 校验班级名是否已启用
+    const classRow = store.getClassByName(className)
+    if (!classRow || classRow.status !== 'active') {
+      store.createClass(`CLS${Date.now()}`, className)
+    }
+
+    // 列映射：第2行为表头
+    const headers = (rows[1] || []) as string[]
+    const colMap: Record<string, number> = {}
+    const headerLabels: Record<string, string> = {
+      '学生姓名': 'name',
+      '电话': 'phone',
+      '性别': 'gender',
+      '毕业时间': 'graduationDate',
+      '学历': 'education',
+      '专业': 'major',
+      '试听进班时间': 'enrollDate',
+      '离开班级时间': 'leaveClassDate',
+      '特殊备注情况': 'note',
+      '签约意向沟通&问题反馈': 'contractFeedback',
+      '签约意向沟通＆问题反馈': 'contractFeedback',
+      '签约意向沟通': 'contractFeedback',
+      '是否签约': 'contracted',
+    }
+    for (let ci = 0; ci < headers.length; ci++) {
+      const label = String(headers[ci]).trim()
+      if (headerLabels[label]) {
+        colMap[headerLabels[label]] = ci
+      }
+    }
+
+    // 校验必需表头
+    if (colMap.name === undefined) {
+      const foundHeaders = headers.map((h) => `"${h}"`).join('、')
+      return res.status(400).json({
+        ok: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: `未找到必需表头"学生姓名"。当前表头为：${foundHeaders}。请确保表头名称与模板一致。`,
+        },
+      })
+    }
+
+    function parseDate(raw: string): string {
+      if (!raw) return ''
+      const m = String(raw).match(/(\d+)\.(\d+)/)
+      if (!m) return ''
+      const month = m[1].padStart(2, '0')
+      const day = m[2].padStart(2, '0')
+      return `2026-${month}-${day}`
+    }
+
+    const now = new Date().toISOString()
+    const stamp = now.slice(0, 10).replace(/-/g, '')
+    let imported = 0
+    let skipped = 0
+    const errors: Array<{ row: number; name: string; error: string }> = []
+
+    for (let ri = 2; ri < rows.length; ri++) {
+      const row = rows[ri] || []
+      const name = String(row[colMap.name ?? 1] || '').trim()
+      if (!name) { skipped++; continue }
+
+      // 去重
+      const dup = store.getStudentByNameAndClass(name, className)
+      if (dup) { skipped++; continue }
+
+      const id = `STU${stamp}${String(Date.now() + ri).slice(-5)}`
+
+      let phone = ''
+      const rawPhone = row[colMap.phone ?? 2]
+      if (typeof rawPhone === 'number') phone = String(rawPhone)
+      else if (rawPhone) phone = String(rawPhone).trim()
+
+      const gender = String(row[colMap.gender ?? 3] || '男').trim() === '女' ? '女' : '男'
+
+      let graduationDate = ''
+      const gradRaw = row[colMap.graduationDate ?? 4]
+      if (typeof gradRaw === 'number' && gradRaw > 1900 && gradRaw < 2100) {
+        graduationDate = `${Math.floor(gradRaw)}-07-01`
+      } else if (gradRaw) {
+        graduationDate = parseDate(String(gradRaw))
+      }
+
+      const education = String(row[colMap.education ?? 5] || '').trim()
+      const major = String(row[colMap.major ?? 6] || '').trim()
+      const enrollDate = parseDate(String(row[colMap.enrollDate ?? 7] || ''))
+
+      // 可空字段：表头未识别到时按空值处理，不按固定列序兜底取数
+      const readOptional = (field: string): string => {
+        const ci = colMap[field]
+        return ci === undefined ? '' : String(row[ci] ?? '').trim()
+      }
+      const leaveClassDate = parseDate(readOptional('leaveClassDate'))
+      const noteRaw = readOptional('note')
+      const contractFeedback = readOptional('contractFeedback')
+      const contractedRaw = readOptional('contracted')
+
+      // 特殊备注情况 → 导入为学生标签
+      const tags = noteRaw ? [noteRaw] : []
+
+      // 是否签约可为空：未填写时不强转为「否」
+      let contracted: '' | '是' | '否' = ''
+      if (contractedRaw === '已签约' || contractedRaw === '是') contracted = '是'
+      else if (contractedRaw === '未签约' || contractedRaw === '否') contracted = '否'
+
+      try {
+        store.upsertStudent({
+          id,
+          name,
+          gender,
+          age: 0,
+          phone,
+          education,
+          major,
+          graduationDate,
+          className,
+          enrollDate: enrollDate || now.slice(0, 10),
+          leaveClassDate,
+          status: LEGACY_ENROLLMENT_STATUS,
+          contractFeedback,
+          contracted,
+          contractDate: '',
+          notContractReason: '',
+          tags,
+          personality: undefined,
+        })
+        const initState = initialLearningStateFromImport({ contracted })
+        store.setStudentState(id, initState.level, initState.color)
+        imported++
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        errors.push({ row: ri + 1, name, error: msg })
+      }
+    }
+
+    res.json({
+      ok: true,
+      data: {
+        className,
+        imported,
+        skipped,
+        errors,
+      },
+    })
+  }))
 
   return router
 }

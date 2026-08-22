@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
 import { dataApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useModalFocus } from '../hooks/useModalFocus'
-import { AiSettingsModal } from '../components/AiSettingsModal'
 import { BatchAttendanceModal } from '../components/BatchAttendanceModal'
-import { ChangePasswordModal } from '../components/ChangePasswordModal'
+import { ImportModal } from '../components/ImportModal'
+import { ClassAnalysisPanel } from '../components/ClassAnalysisPanel'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { DateField } from '../components/DateField'
+import { DropdownSelect, type DropdownOption } from '../components/DropdownSelect'
 import { Portal } from '../components/Portal'
-import { ActivityChart } from '../components/ActivityChart'
-import { LogoWithText } from '../components/Logo'
-import { useTheme } from '../theme/ThemeContext'
-import { RadarChart } from '../components/RadarChart'
+
 import { DetailSkeleton, RosterSkeleton } from '../components/Skeleton'
 import { StudentBasicFields } from '../components/StudentBasicFields'
 import { useToast } from '../components/Toast'
@@ -23,7 +20,23 @@ import {
   studentToForm,
   type StudentBasicFormValue,
 } from '../components/studentForm'
-import { ROLE_LABELS } from '../types'
+import { getAvatarColor } from '../utils/avatarColor'
+import {
+  Users,
+  Headphones,
+  Sparkles,
+  Flame,
+  GraduationCap,
+  Pause,
+  Search,
+  Filter,
+  CalendarDays,
+  Wand2,
+  BarChart3,
+  Upload,
+  MoreHorizontal,
+  Plus,
+} from 'lucide-react'
 import type {
   CardRecord,
   CardRecordKind,
@@ -34,21 +47,20 @@ import type {
   StudentListItem,
 } from '../types'
 
-const STATUS_COLOR: Record<string, string> = {
-  在读: 'ok',
-  请假: 'warn',
-  休学: 'gray',
-  毕业: 'accent',
-  退学: 'risk',
+/** 6 种学习状态 → 独立 token 名（对应 --state-xxx 与 --state-xxx-bg） */
+export const STATE_TOKEN: Record<string, string> = {
+  试听: 'trial',
+  正常: 'normal',
+  流失: 'churn',
+  毕业: 'grad',
+  休学: 'paused',
 }
-const STATE_COLOR: Record<string, string> = {
-  正常: 'ok',
-  预警: 'warn',
-  流失风险: 'risk',
-  已暂停: 'gray',
-  已结班: 'gray',
-}
-const DOT: Record<string, string> = {
+export const STATE_DOT: Record<string, string> = {
+  trial: 'var(--state-trial)',
+  normal: 'var(--state-normal)',
+  churn: 'var(--state-churn)',
+  grad: 'var(--state-grad)',
+  paused: 'var(--state-paused)',
   ok: 'var(--teal)',
   warn: 'var(--amber)',
   risk: 'var(--red)',
@@ -64,35 +76,53 @@ function attClass(a: string) {
 }
 
 export function WorkspacePage() {
-  const { user, logout } = useAuth()
-  const { resolved, toggle } = useTheme()
+  const { user } = useAuth()
   const toast = useToast()
   const [kpis, setKpis] = useState<Kpis | null>(null)
   const [list, setList] = useState<StudentListItem[]>([])
   const [classes, setClasses] = useState<string[]>([])
   const [q, setQ] = useState('')
   const [debouncedQ, setDebouncedQ] = useState('')
-  const [className, setClassName] = useState('')
-  const [status, setStatus] = useState('')
+  const [selectedClasses, setSelectedClasses] = useState<string[]>([])
+  const className = selectedClasses.join(',')
+  const [classDropdownOpen, setClassDropdownOpen] = useState(false)
+  const classDropdownRef = useRef<HTMLDivElement>(null)
+  const [listPage, setListPage] = useState(1)
+  const PAGE_SIZE = 100
+  const [stateFilter, setStateFilter] = useState('')
   const [currentId, setCurrentId] = useState<string | null>(null)
   const [detail, setDetail] = useState<StudentDetail | null>(null)
   const [logs, setLogs] = useState<DailyLog[]>([])
-  const [tab, setTab] = useState<'archive' | 'daily' | 'portrait' | 'state'>('archive')
+  const [tab, setTab] = useState<
+    'archive' | 'learning' | 'communication' | 'daily' | 'portrait'
+  >('archive')
   const [busy, setBusy] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
-  const [showAiSettings, setShowAiSettings] = useState(false)
-  const [showChangePassword, setShowChangePassword] = useState(false)
   const [showLog, setShowLog] = useState(false)
   const [showBatch, setShowBatch] = useState(false)
+  const [showImport, setShowImport] = useState(false)
+  const [batchAnalyzing, setBatchAnalyzing] = useState(false)
+  const [batchConfirm, setBatchConfirm] = useState(false)
+  const [showClassPanel, setShowClassPanel] = useState(false)
+  const [classPanelClass, setClassPanelClass] = useState('')
   const [logRange, setLogRange] = useState(21)
+  const bootedRef = useRef(false)
+  // 本地今天的日期（YYYY-MM-DD），用于出勤异常仅展示当天及以后
+  const todayKey = useMemo(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate(),
+    ).padStart(2, '0')}`
+  }, [])
   const [learningRecords, setLearningRecords] = useState<CardRecord[]>([])
   const [lifeRecords, setLifeRecords] = useState<CardRecord[]>([])
+  const [learningTotal, setLearningTotal] = useState(0)
+  const [lifeTotal, setLifeTotal] = useState(0)
+  const [recordPage, setRecordPage] = useState(1)
   const [deleteConfirm, setDeleteConfirm] = useState<StudentDetail | null>(null)
   const [mobileShowDetail, setMobileShowDetail] = useState(false)
   const [drawerWidth, setDrawerWidth] = useState<number | null>(null)
   const draggingRef = useRef(false)
-  const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const userMenuRef = useRef<HTMLDivElement>(null)
   const [listLoading, setListLoading] = useState(true)
   const [detailLoading, setDetailLoading] = useState(false)
 
@@ -101,24 +131,19 @@ export function WorkspacePage() {
     return () => clearTimeout(timer)
   }, [q])
 
+
+  // 班级多选下拉：点击外部关闭
   useEffect(() => {
-    if (!userMenuOpen) return
+    if (!classDropdownOpen) return
     function onDocClick(e: MouseEvent) {
-      if (!userMenuRef.current) return
-      if (!userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false)
+      if (!classDropdownRef.current) return
+      if (!classDropdownRef.current.contains(e.target as Node)) {
+        setClassDropdownOpen(false)
       }
     }
-    function onEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') setUserMenuOpen(false)
-    }
     document.addEventListener('mousedown', onDocClick)
-    document.addEventListener('keydown', onEsc)
-    return () => {
-      document.removeEventListener('mousedown', onDocClick)
-      document.removeEventListener('keydown', onEsc)
-    }
-  }, [userMenuOpen])
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [classDropdownOpen])
 
   // 抽屉宽度拖拽：Pointer Events + setPointerCapture，保证移出窗口也能收到 move/up
   const onDrawerResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -152,31 +177,43 @@ export function WorkspacePage() {
     try {
       const [k, items, cls] = await Promise.all([
         dataApi.kpis(className || undefined),
-        dataApi.students({ q: debouncedQ, className, status }),
+        dataApi.students({ q: debouncedQ, className, state: stateFilter }),
         dataApi.classes(),
       ])
       setKpis(k)
       setList(items)
       setClasses(cls)
-      if (!currentId && items[0]) setCurrentId(items[0].student.id)
+      // 仅首次加载自动选中第一个学生；此后选中变化不再重载列表（避免列表重建导致滚动复位）
+      if (!bootedRef.current && items[0]) {
+        setCurrentId(items[0].student.id)
+        bootedRef.current = true
+      }
     } finally {
       setListLoading(false)
     }
-  }, [debouncedQ, className, status, currentId])
+  }, [debouncedQ, className, stateFilter])
+
+  // 筛选条件变化时重置到第 1 页
+  useEffect(() => {
+    setListPage(1)
+  }, [debouncedQ, className, stateFilter])
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true)
+    setRecordPage(1)
     try {
       const [d, l, learning, life] = await Promise.all([
         dataApi.student(id),
         dataApi.logs(id, 21),
-        dataApi.cardRecords(id, 'learning'),
-        dataApi.cardRecords(id, 'life'),
+        dataApi.cardRecords(id, 'learning', 1, 10),
+        dataApi.cardRecords(id, 'life', 1, 10),
       ])
       setDetail(d)
       setLogs(l)
-      setLearningRecords(learning)
-      setLifeRecords(life)
+      setLearningRecords(learning.records)
+      setLearningTotal(learning.total)
+      setLifeRecords(life.records)
+      setLifeTotal(life.total)
     } finally {
       setDetailLoading(false)
     }
@@ -197,6 +234,33 @@ export function WorkspacePage() {
 
   const slicedLogs = useMemo(() => logs.slice(-logRange), [logs, logRange])
 
+  async function loadMoreRecords(kind: 'learning' | 'life') {
+    if (!currentId) return
+    const page = kind === 'learning' ? recordPage + 1 : recordPage + 1
+    setRecordPage(page)
+    try {
+      const res = await dataApi.cardRecords(currentId, kind, page, 10)
+      if (kind === 'learning') {
+        setLearningRecords((prev) => [...prev, ...res.records])
+      } else {
+        setLifeRecords((prev) => [...prev, ...res.records])
+      }
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : '加载更多失败')
+    }
+  }
+
+  async function onSetLearningState(id: string, level: string) {
+    try {
+      await dataApi.setLearningState(id, level)
+      if (currentId) await loadDetail(currentId)
+      await loadList()
+      toast.success(`已标记学习状态：${level}`)
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : '标记失败')
+    }
+  }
+
   async function onAnalyze() {
     if (!currentId) return
     setBusy(true)
@@ -210,6 +274,43 @@ export function WorkspacePage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function onBatchAnalyze() {
+    if (!list.length) return
+    setBatchConfirm(false)
+    const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    setBatchAnalyzing(true)
+    try {
+      const r = await dataApi.analyzeBatch(className || undefined, runId)
+      const parts = []
+      if (r.cancelled) {
+        parts.push(`已终止：完成 ${r.succeeded}/${r.total}`)
+      } else {
+        parts.push(`分析完成：成功 ${r.succeeded}/${r.total}`)
+        parts.push(r.risky.length ? `发现风险 ${r.risky.length} 人（卡片已标红）` : '未发现风险学生')
+      }
+      toast.success(parts.join('，'))
+      if (!r.cancelled && r.succeeded < r.total) {
+        toast.info(`${r.total - r.succeeded} 人未生成画像，可在某生详情中单独重新分析`)
+      }
+      await loadList()
+      if (currentId) await loadDetail(currentId)
+      // 具体单班级分析后自动打开「班级分析」面板展示本次结果
+      if (selectedClasses.length === 1) {
+        setClassPanelClass(selectedClasses[0])
+        setShowClassPanel(true)
+      }
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : '批量分析失败')
+    } finally {
+      setBatchAnalyzing(false)
+    }
+  }
+
+  async function onCancelBatchAnalyze() {
+    // 班级分析改为一次打包全班请求，原子性强，无法中途真正终止；仅作提示防止误解
+    toast.info('当前班级分析为一次性打包请求，无法中途终止，请等待完成')
   }
 
   function onDeleteStudent() {
@@ -235,159 +336,222 @@ export function WorkspacePage() {
   }
 
   return (
-    <div className="shell">
-      <div className="topbar">
-        <div className="brand">
-          <LogoWithText size={36} />
-        </div>
+    <div className="workspace-page">
+      <section className="workspace-kpis">
         <div className="kpi-row">
-          <div className="kpi">
-            <div className="v">{kpis?.total ?? '—'}</div>
-            <div className="l">学生总数</div>
-          </div>
-          <div className="kpi ok">
-            <div className="v">{kpis?.active ?? '—'}</div>
-            <div className="l">在读</div>
-          </div>
-          <div className={`kpi ${(kpis?.warnRisk || 0) > 0 ? 'risk' : ''}`}>
-            <div className="v">{kpis?.warnRisk ?? '—'}</div>
-            <div className="l">预警 / 流失风险（在读）</div>
-          </div>
-          <div className={`kpi ${(kpis?.onLeave || 0) > 0 ? 'warn' : ''}`}>
-            <div className="v">{kpis?.onLeave ?? '—'}</div>
-            <div className="l">请假 / 休学</div>
-          </div>
-        </div>
-        <div className="top-actions">
-          {user?.role === 'admin' && (
-            <>
-              <Link className="btn-ghost" to="/admin/users">
-                账号管理
-              </Link>
-              <Link className="btn-ghost" to="/admin/classes">
-                班级管理
-              </Link>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setShowAiSettings(true)}
-              >
-                分析配置
-              </button>
-            </>
-          )}
-          <button className="btn-primary" onClick={() => setShowCreate(true)}>
-            新增学生
+          <button
+            type="button"
+            className={`kpi variant-total ${stateFilter === '' ? 'active' : ''}`}
+            onClick={() => setStateFilter('')}
+          >
+            <span className="kpi-icon kpi-icon-total" aria-hidden>
+              <Users size={22} />
+            </span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.total ?? '—'}</span>
+              <span className="l">学生总数</span>
+            </span>
           </button>
           <button
-            className="btn-ghost theme-toggle"
-            onClick={toggle}
-            aria-label={resolved === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
-            title={resolved === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
+            type="button"
+            className={`kpi variant-trial ${stateFilter === '试听' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '试听' ? '' : '试听')}
           >
-            {resolved === 'dark' ? '☀️' : '🌙'}
+            <span className="kpi-icon" aria-hidden><Headphones size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.trial ?? '—'}</span>
+              <span className="l">试听</span>
+            </span>
           </button>
-          <div className="user-menu-wrap" ref={userMenuRef}>
-            <button
-              type="button"
-              className={`user-avatar-btn ${userMenuOpen ? 'open' : ''}`}
-              onClick={() => setUserMenuOpen((o) => !o)}
-              aria-haspopup="menu"
-              aria-expanded={userMenuOpen}
-            >
-              <span className="user-avatar">
-                {user?.displayName?.charAt(0) || 'U'}
-              </span>
-              <span className="user-meta">
-                <span className="user-name">{user?.displayName}</span>
-                <span className="user-sub">
-                  {user ? ROLE_LABELS[user.role] : ''}
-                </span>
-              </span>
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className={userMenuOpen ? 'chevron open' : 'chevron'}>
-                <path
-                  d="M2.5 4.5L6 8l3.5-3.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            {userMenuOpen && (
-              <div className="user-dropdown" role="menu">
-                <div className="user-dropdown-item" role="menuitem"
-                  onClick={() => {
-                    setUserMenuOpen(false)
-                    setShowChangePassword(true)
-                  }}
-                >
-                  🔑 修改密码
-                </div>
-                <div className="user-dropdown-item danger" role="menuitem"
-                  onClick={() => {
-                    setUserMenuOpen(false)
-                    logout()
-                  }}
-                >
-                  ⎋ 退出登录
-                </div>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            className={`kpi variant-normal ${stateFilter === '正常' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '正常' ? '' : '正常')}
+          >
+            <span className="kpi-icon" aria-hidden><Sparkles size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.normal ?? '—'}</span>
+              <span className="l">正常</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kpi variant-churn ${(kpis?.risk || 0) > 0 ? 'has-risk' : ''} ${stateFilter === '流失' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '流失' ? '' : '流失')}
+          >
+            <span className="kpi-icon" aria-hidden><Flame size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.risk ?? '—'}</span>
+              <span className="l">流失</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kpi variant-grad ${stateFilter === '毕业' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '毕业' ? '' : '毕业')}
+          >
+            <span className="kpi-icon" aria-hidden><GraduationCap size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.graduated ?? '—'}</span>
+              <span className="l">毕业</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kpi variant-paused ${stateFilter === '休学' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '休学' ? '' : '休学')}
+          >
+            <span className="kpi-icon" aria-hidden><Pause size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.paused ?? '—'}</span>
+              <span className="l">休学</span>
+            </span>
+          </button>
         </div>
-      </div>
+      </section>
 
       <div className="workspace">
         <div className="grid-controls">
-          <div className="class-chips">
+          <div className="ctrl-group">
+            <button className="btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus size={16} />
+              新增学生
+            </button>
+          </div>
+          <span className="ctrl-divider" />
+          <div className="class-dropdown" ref={classDropdownRef}>
             <button
               type="button"
-              className={`chip ${className === '' ? 'active' : ''}`}
-              onClick={() => setClassName('')}
+              className="class-dropdown-trigger"
+              onClick={() => setClassDropdownOpen((v) => !v)}
             >
-              全部
+              {selectedClasses.length === 0
+                ? '全部班级'
+                : selectedClasses.length === 1
+                  ? selectedClasses[0]
+                  : `${selectedClasses[0]} +${selectedClasses.length - 1}`}
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className={classDropdownOpen ? 'chevron open' : 'chevron'}>
+                <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
             </button>
-            {classes.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`chip ${className === c ? 'active' : ''}`}
-                onClick={() => setClassName(c)}
-              >
-                {c}
-              </button>
-            ))}
+            {classDropdownOpen && (
+              <div className="class-dropdown-panel">
+                <div
+                  className={`class-dropdown-item ${selectedClasses.length === 0 ? 'selected' : ''}`}
+                  onClick={() => setSelectedClasses([])}
+                >
+                  全部
+                </div>
+                {classes.map((c) => (
+                  <div
+                    key={c}
+                    className={`class-dropdown-item ${selectedClasses.includes(c) ? 'selected' : ''}`}
+                    onClick={() => {
+                      setSelectedClasses((prev) =>
+                        prev.includes(c)
+                          ? prev.filter((x) => x !== c)
+                          : [...prev, c],
+                      )
+                    }}
+                  >
+                    {c}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <div className="grid-controls-right">
-            <input
-              className="grid-search"
-              placeholder="搜索姓名 / 学号"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-            <select value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="">全部学籍状态</option>
-              {['在读', '请假', '休学', '毕业', '退学'].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setShowBatch(true)}
-              disabled={classes.length === 0}
-              title="按班级批量录入出勤与作业"
-            >
-              批量考勤
-            </button>
+            <div className="ctrl-group">
+              <label className="grid-search-wrap" aria-label="搜索姓名或学号">
+                <Search size={16} className="grid-search-icon" aria-hidden />
+                <input
+                  className="grid-search"
+                  placeholder="搜索姓名 / 学号"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </label>
+              <label className="grid-state-pill" aria-label="按学习状态筛选">
+                <Filter size={14} className="grid-state-icon" aria-hidden />
+                <DropdownSelect
+                  value={stateFilter || ''}
+                  onChange={(v) => setStateFilter(v === '' ? '' : v)}
+                  options={
+                    [
+                      { value: '', label: '全部学习状态' },
+                      ...['试听', '正常', '流失', '毕业', '休学'].map((s) => ({
+                        value: s,
+                        label: s,
+                      })),
+                    ] as DropdownOption[]
+                  }
+                  triggerClassName="dropdown-pill"
+                  width={116}
+                />
+              </label>
+            </div>
+            <span className="ctrl-divider" />
+            <div className="ctrl-group">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowBatch(true)}
+                disabled={classes.length === 0}
+                title="按班级批量录入出勤与作业"
+              >
+                <CalendarDays size={16} />
+                批量考勤
+              </button>
+              {user?.role === 'admin' &&
+                (batchAnalyzing ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={onCancelBatchAnalyze}
+                    title="终止当前批量分析与 AI 请求"
+                  >
+                    终止分析
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setBatchConfirm(true)}
+                    disabled={list.length === 0}
+                    title={className ? `对班级「${className}」全部学生执行 AI 分析` : '对全部学生执行 AI 分析（建议先选择具体班级）'}
+                  >
+                    <Wand2 size={16} />
+                    一键分析
+                  </button>
+                ))}
+              {user?.role === 'admin' && selectedClasses.length === 1 && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    setClassPanelClass(className)
+                    setShowClassPanel(true)
+                  }}
+                  title="查看该班级历史的学员分析结果"
+                >
+                  <BarChart3 size={16} />
+                  班级分析
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowImport(true)}
+                title="从 Excel 导入学生"
+              >
+                <Upload size={16} />
+                导入
+              </button>
+            </div>
           </div>
         </div>
         <div className="roster-count" style={{ padding: '0 4px 10px' }}>
-          共 {list.length} 名学生
+          共 {list.length} 名学生{list.length > PAGE_SIZE && ` · 第 ${listPage} / ${Math.ceil(list.length / PAGE_SIZE)} 页`}
         </div>
         <div className="student-grid">
           {listLoading ? (
@@ -395,10 +559,26 @@ export function WorkspacePage() {
           ) : (
             <>
               {!list.length && <div className="empty">没有匹配的学生</div>}
-              {list.map((item) => {
+              {list.slice((listPage - 1) * PAGE_SIZE, listPage * PAGE_SIZE).map((item) => {
                 const s = item.student
                 const level = item.metrics?.state.level || '未评估'
-                const color = STATE_COLOR[level] || 'gray'
+                const stateToken = STATE_TOKEN[level] || 'paused'
+                const dotColor = STATE_DOT[stateToken]
+                const avatarColor = getAvatarColor(s.name)
+                // 已流失或已毕业的学生不再标记签约流失风险
+                const showContractRisk = item.contractRisk === true && level !== '流失' && level !== '毕业'
+                const risky = level === '流失' || showContractRisk
+                // 出勤异常仅展示当天及以后日期的记录，更早的历史不再展示
+                const todayAnomalies = (item.anomalies || []).filter(
+                  (a) => a.date >= todayKey,
+                )
+                // 卡底动态：今日出勤异常（优先级最高）> note（最近备注）> 无
+                const bottom =
+                  todayAnomalies.length > 0
+                    ? { type: 'anomalies' as const, data: todayAnomalies }
+                    : s.note?.trim()
+                      ? { type: 'note' as const, data: s.note.trim() }
+                      : null
                 return (
                   <div
                     key={s.id}
@@ -408,37 +588,95 @@ export function WorkspacePage() {
                       setMobileShowDetail(true)
                     }}
                   >
-                    <div className="sc-head">
-                      <div className="sc-avatar">
+                    <button
+                      type="button"
+                      className="sc-more"
+                      aria-label="更多操作"
+                      title="更多操作"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        // 预留，后续可接下拉菜单
+                        setCurrentId(s.id)
+                        setMobileShowDetail(true)
+                      }}
+                    >
+                      <MoreHorizontal size={18} />
+                    </button>
+                    <span className={`state-chip state-${stateToken}`}>
+                      <span className="state-chip-dot" style={{ background: dotColor }} />
+                      {level}
+                    </span>
+                    {showContractRisk && <span className="state-chip state-churn">流失风险</span>}
+
+                    <div className="sc-main">
+                      <div
+                        className={`sc-avatar ${risky ? 'risk' : ''}`}
+                        style={!risky ? { background: avatarColor.bg, color: avatarColor.color } : undefined}
+                      >
                         {s.name[0]}
-                        <span className="dot" style={{ background: DOT[color] }} />
+                        <span className="dot" style={{ background: dotColor }} />
                       </div>
                       <div className="sc-title">
-                        <div className="sc-name">{s.name}</div>
+                        <div className={`sc-name ${risky ? 'risk' : ''}`}>{s.name}</div>
                         <div className="sc-class">{s.className}</div>
                       </div>
-                      <span className={`badge ${STATUS_COLOR[s.status] || 'gray'}`}>
-                        {s.status}
-                      </span>
                     </div>
-                    <div className="sc-body">
-                      <div className="sc-meta">
-                        <div className="sc-meta-row">
-                          <span className="sc-meta-label">学习状态</span>
-                          <span className={`sc-state ${color}`}>{level}</span>
-                        </div>
-                        <div className="sc-meta-row">
-                          <span className="sc-meta-label">学号</span>
-                          <span className="sc-meta-val mono">{s.id}</span>
-                        </div>
+                    {bottom && (
+                      <div className="sc-bottom">
+                        {bottom.type === 'anomalies'
+                          ? bottom.data.map((a) => (
+                            <span
+                              key={a.date}
+                              className={`sc-attr-chip ${a.attendance === '迟到' ? 'late' : 'leave'}`}
+                            >
+                              {a.date.slice(5)} {a.attendance}
+                            </span>
+                          ))
+                          : (
+                            <div className="sc-note" title={bottom.data}>
+                              <span className="sc-note-dot" aria-hidden />
+                              <span className="sc-note-text">{bottom.data}</span>
+                            </div>
+                          )}
                       </div>
-                    </div>
+                    )}
+                    {s.tags && s.tags.length > 0 && (
+                      <div className="sc-tags">
+                        {s.tags.slice(0, 3).map((t) => (
+                          <span className="sc-tag" key={t}>{t}</span>
+                        ))}
+                        {s.tags.length > 3 && (
+                          <span className="sc-tag sc-tag-more">+{s.tags.length - 3}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )
               })}
             </>
           )}
         </div>
+        {list.length > PAGE_SIZE && (
+          <div className="pager">
+            <button
+              className="pager-btn"
+              disabled={listPage <= 1}
+              onClick={() => setListPage((p) => Math.max(1, p - 1))}
+            >
+              上一页
+            </button>
+            <span className="pager-info">
+              {listPage} / {Math.ceil(list.length / PAGE_SIZE)}
+            </span>
+            <button
+              className="pager-btn"
+              disabled={listPage >= Math.ceil(list.length / PAGE_SIZE)}
+              onClick={() => setListPage((p) => Math.min(Math.ceil(list.length / PAGE_SIZE), p + 1))}
+            >
+              下一页
+            </button>
+          </div>
+        )}
       </div>
 
       {currentId && mobileShowDetail && (
@@ -484,19 +722,19 @@ export function WorkspacePage() {
                     <span className="d-id">{detail.student.id}</span>
                   </div>
                   <div className="d-sub">
-                    <span className={`badge ${STATUS_COLOR[detail.student.status]}`}>
-                      学籍 · {detail.student.status}
-                    </span>
-                    <span
-                      className={`badge ${
-                        STATE_COLOR[detail.metrics?.state.level || ''] || 'gray'
-                      }`}
-                    >
-                      学习状态 · {detail.metrics?.state.level || '未评估'}
-                    </span>
+                    <label className="state-edit">
+                      学习状态
+                      <DropdownSelect
+                        value={detail.metrics?.state.level || '正常'}
+                        onChange={(v) => onSetLearningState(detail.student.id, v)}
+                        options={['试听', '正常', '流失', '毕业', '休学']}
+                        triggerClassName="dropdown-sm"
+                        width={110}
+                        ariaLabel="学习状态"
+                      />
+                    </label>
                     <span style={{ fontSize: 12, color: 'var(--text-3)' }}>
-                      {detail.student.className} · {detail.student.gender} ·{' '}
-                      {detail.student.age}岁
+                      {detail.student.className} · {detail.student.gender}
                     </span>
                   </div>
                 </div>
@@ -524,9 +762,10 @@ export function WorkspacePage() {
                 {(
                   [
                     ['archive', '档案'],
-                    ['daily', '每日学习'],
-                    ['portrait', '成长画像'],
-                    ['state', '状态预警'],
+                    ['learning', '学习记录'],
+                    ['communication', '沟通记录'],
+                    ['daily', '每日出勤'],
+                    ['portrait', '用户画像'],
                   ] as const
                 ).map(([k, label]) => (
                   <button
@@ -543,16 +782,36 @@ export function WorkspacePage() {
                 <ArchiveTab
                   student={detail.student}
                   classes={classes}
-                  learningRecords={learningRecords}
-                  lifeRecords={lifeRecords}
-                  studentId={currentId}
                   onStudentSaved={async () => {
                     if (currentId) {
                       await loadDetail(currentId)
                       await loadList()
                     }
                   }}
-                  onRecordsChanged={async () => {
+                />
+              )}
+              {tab === 'learning' && detail && currentId && (
+                <RecordsPanel
+                  kind="learning"
+                  title="学习记录"
+                  studentId={currentId}
+                  records={learningRecords}
+                  total={learningTotal}
+                  onLoadMore={() => loadMoreRecords('learning')}
+                  onChanged={async () => {
+                    if (currentId) await loadDetail(currentId)
+                  }}
+                />
+              )}
+              {tab === 'communication' && detail && currentId && (
+                <RecordsPanel
+                  kind="life"
+                  title="沟通记录"
+                  studentId={currentId}
+                  records={lifeRecords}
+                  total={lifeTotal}
+                  onLoadMore={() => loadMoreRecords('life')}
+                  onChanged={async () => {
                     if (currentId) await loadDetail(currentId)
                   }}
                 />
@@ -565,7 +824,6 @@ export function WorkspacePage() {
                   onRange={setLogRange}
                 />
               )}
-              {tab === 'state' && <StateTab detail={detail} logs={slicedLogs} />}
             </div>
           )}
         </div>
@@ -583,14 +841,6 @@ export function WorkspacePage() {
         />
       )}
 
-      {showAiSettings && (
-        <AiSettingsModal onClose={() => setShowAiSettings(false)} />
-      )}
-
-      {showChangePassword && (
-        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
-      )}
-
       {showLog && currentId && (
         <LogModal
           studentId={currentId}
@@ -600,6 +850,13 @@ export function WorkspacePage() {
             await loadDetail(currentId)
             await loadList()
           }}
+        />
+      )}
+
+      {showImport && (
+        <ImportModal
+          onClose={() => setShowImport(false)}
+          onImported={loadList}
         />
       )}
 
@@ -621,6 +878,24 @@ export function WorkspacePage() {
           danger
           onConfirm={confirmDeleteStudent}
           onClose={() => setDeleteConfirm(null)}
+        />
+      )}
+
+      {batchConfirm && (
+        <ConfirmModal
+          title="确认一键分析"
+          message={`将对${className ? `班级「${className}」` : '全部班级'}的 ${list.length} 名学生执行 AI 分析。\n一次性打包全班数据请求大模型，输出全班学生画像，耗时随人数增加。`}
+          confirmText="开始分析"
+          cancelText="取消"
+          onConfirm={onBatchAnalyze}
+          onClose={() => setBatchConfirm(false)}
+        />
+      )}
+
+      {showClassPanel && (
+        <ClassAnalysisPanel
+          className={classPanelClass}
+          onClose={() => setShowClassPanel(false)}
         />
       )}
     </div>
@@ -718,22 +993,48 @@ function StudentInfoView({ student }: { student: Student }) {
   )
 }
 
+function RecordsPanel({
+  kind,
+  title,
+  studentId,
+  records,
+  total,
+  onLoadMore,
+  onChanged,
+}: {
+  kind: CardRecordKind
+  title: string
+  studentId: string
+  records: CardRecord[]
+  total: number
+  onLoadMore: () => void
+  onChanged: () => void | Promise<void>
+}) {
+  return (
+    <div className="archive-tab">
+      <section className="card">
+        <div className="card-title">{title}</div>
+        <CardRecordsTab
+          kind={kind}
+          studentId={studentId}
+          records={records}
+          total={total}
+          onLoadMore={onLoadMore}
+          onChanged={onChanged}
+        />
+      </section>
+    </div>
+  )
+}
+
 function ArchiveTab({
   student,
   classes,
-  learningRecords,
-  lifeRecords,
-  studentId,
   onStudentSaved,
-  onRecordsChanged,
 }: {
   student: Student
   classes: string[]
-  learningRecords: CardRecord[]
-  lifeRecords: CardRecord[]
-  studentId: string
   onStudentSaved: () => Promise<void>
-  onRecordsChanged: () => void | Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
 
@@ -741,7 +1042,7 @@ function ArchiveTab({
     <div className="archive-tab">
       <section className="card">
         <div className="card-title-row">
-          <span className="card-title">学籍信息</span>
+          <span className="card-title">学生档案</span>
           {!editing && (
             <button
               type="button"
@@ -766,26 +1067,6 @@ function ArchiveTab({
           <StudentInfoView student={student} />
         )}
       </section>
-
-      <section className="card">
-        <div className="card-title">学习记录</div>
-        <CardRecordsTab
-          kind="learning"
-          studentId={studentId}
-          records={learningRecords}
-          onChanged={onRecordsChanged}
-        />
-      </section>
-
-      <section className="card">
-        <div className="card-title">沟通记录</div>
-        <CardRecordsTab
-          kind="life"
-          studentId={studentId}
-          records={lifeRecords}
-          onChanged={onRecordsChanged}
-        />
-      </section>
     </div>
   )
 }
@@ -794,11 +1075,15 @@ function CardRecordsTab({
   kind,
   studentId,
   records,
+  total,
+  onLoadMore,
   onChanged,
 }: {
   kind: CardRecordKind
   studentId: string
   records: CardRecord[]
+  total: number
+  onLoadMore: () => void
   onChanged: () => void | Promise<void>
 }) {
   const toast = useToast()
@@ -806,6 +1091,7 @@ function CardRecordsTab({
   const [form, setForm] = useState({
     recordTime: new Date().toISOString().slice(0, 10),
     location: '',
+    recorderType: '班主任',
     participants: '',
     content: '',
   })
@@ -821,6 +1107,7 @@ function CardRecordsTab({
         kind,
         recordTime: form.recordTime,
         location: form.location,
+        recorderType: form.recorderType,
         participants: form.participants,
         content: form.content,
       })
@@ -828,6 +1115,7 @@ function CardRecordsTab({
       setForm({
         recordTime: new Date().toISOString().slice(0, 10),
         location: '',
+        recorderType: '班主任',
         participants: '',
         content: '',
       })
@@ -855,7 +1143,7 @@ function CardRecordsTab({
   return (
     <>
       <div className="toolbar-row">
-        <span className="toolbar-hint">时间 · 地点（班级） · 参与人 · 内容</span>
+        <span className="toolbar-hint">时间 · 地点（班级） · 记录人 · 参与人 · 内容</span>
         <button className="btn-primary" type="button" onClick={() => setShowAdd(true)}>
           新增记录
         </button>
@@ -866,6 +1154,7 @@ function CardRecordsTab({
               <tr>
                 <th scope="col">时间</th>
                 <th scope="col">地点（班级）</th>
+                <th scope="col">记录人</th>
                 <th scope="col">参与人</th>
                 <th scope="col">内容</th>
                 <th scope="col" aria-label="操作"></th>
@@ -876,6 +1165,10 @@ function CardRecordsTab({
                 <tr key={r.id}>
                   <td className="mono">{r.recordTime}</td>
                   <td>{r.location || '—'}</td>
+                  <td>
+                    {r.createdBy || '—'}
+                    {r.recorderType ? `（${r.recorderType}）` : ''}
+                  </td>
                   <td>{r.participants || '—'}</td>
                   <td>{r.content}</td>
                   <td>
@@ -892,7 +1185,7 @@ function CardRecordsTab({
               ))}
               {!records.length && (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-3)' }}>
+                  <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-3)' }}>
                     暂无记录
                   </td>
                 </tr>
@@ -900,6 +1193,13 @@ function CardRecordsTab({
             </tbody>
           </table>
         </div>
+        {records.length < total && (
+          <div style={{ textAlign: 'center', marginTop: 12 }}>
+            <button className="btn-ghost" type="button" onClick={onLoadMore}>
+              加载更多（共 {total} 条）
+            </button>
+          </div>
+        )}
 
       {deleteTarget && (
         <ConfirmModal
@@ -942,7 +1242,17 @@ function CardRecordsTab({
                     onChange={(e) => setForm({ ...form, location: e.target.value })}
                   />
                 </div>
-                <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <div className="field">
+                  <label>记录人类型 *</label>
+                  <DropdownSelect
+                    value={form.recorderType}
+                    onChange={(v) => setForm({ ...form, recorderType: v })}
+                    options={['讲师', '助教', '班主任', '教研组']}
+                    width="100%"
+                    ariaLabel="记录人类型"
+                  />
+                </div>
+                <div className="field">
                   <label>参与人</label>
                   <input
                     value={form.participants}
@@ -975,86 +1285,117 @@ function CardRecordsTab({
 }
 
 function PortraitTab({ detail }: { detail: StudentDetail }) {
-  const m = detail.metrics
   const ai = detail.aiProfile
-  const dims: Array<[string, keyof NonNullable<typeof m>['radar']]> = [
-    ['出勤率', 'attendance'],
-    ['作业完成度', 'homework'],
-    ['课堂参与度', 'participation'],
-    ['知识掌握度', 'mastery'],
-    ['进步幅度', 'progress'],
-  ]
+
+  if (!ai) {
+    return (
+      <div className="card">
+        <div className="card-title">用户画像</div>
+        <div className="note-box">
+          尚未生成。请先录入每日出勤，再点击「生成分析」。
+        </div>
+      </div>
+    )
+  }
+
+  const learnerType =
+    detail.student.personality?.type || ai.learnerType || '—'
+  const communication =
+    detail.student.personality?.communication || ai.communicationTips || '—'
+
+  const catColor = (cat: string) =>
+    cat === '正常' ? 'ok' : cat === '特殊' ? 'warn' : 'gray'
+  const payColor = (p: string) =>
+    p === '正常' ? 'ok' : p === '需关注' ? 'warn' : 'risk'
 
   return (
-    <>
-      <div className="card portrait-radar-card">
-        <div className="card-title">成长画像</div>
-        <div className="card-sub">
-          综合 {m?.composite ?? '—'} · 出勤25% · 作业25% · 课堂20% · 掌握20% · 进步10%
+    <div className="card">
+      <div className="card-title">用户画像</div>
+      {(ai.studentCategory || ai.paymentLevel) && (
+        <div className="tag-row" style={{ marginBottom: 12 }}>
+          <span className={`badge ${catColor(ai.studentCategory)}`}>
+            教学分类 · {ai.studentCategory || '—'}
+          </span>
+          <span className={`badge ${payColor(ai.paymentLevel)}`}>
+            付费倾向 · {ai.paymentLevel || '—'}
+          </span>
         </div>
-        <div className="portrait-radar-grid">
-          {m?.radar ? (
-            <RadarChart scores={m.radar} size={240} />
-          ) : (
-            <div className="portrait-empty">尚未生成雷达数据</div>
-          )}
-          <div className="radar-legend">
-            {dims.map(([label, key]) => (
-              <div className="row" key={key}>
-                <span className="label">{label}</span>
-                <span className="track">
-                  <span
-                    className="fill"
-                    style={{ width: `${m?.radar[key] ?? 0}%` }}
-                  />
-                </span>
-                <span className="num">{m?.radar[key] ?? 0}</span>
-              </div>
+      )}
+      {!!ai.behaviorTags?.length && (
+        <div className="tag-row">
+          {ai.behaviorTags.map((t) => (
+            <span className="tag" key={t}>
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="info-item" style={{ marginTop: 12 }}>
+        <div className="k">整体画像</div>
+        <div className="v">{ai.summary}</div>
+      </div>
+      <div className="info-item" style={{ marginTop: 10 }}>
+        <div className="k">学习者类型</div>
+        <div className="v">{learnerType}</div>
+      </div>
+      {!!ai.teachingStrategy && (
+        <div className="info-item" style={{ marginTop: 10 }}>
+          <div className="k">教学应对策略</div>
+          <div className="v">{ai.teachingStrategy}</div>
+        </div>
+      )}
+      {!!ai.paymentStrategy && (
+        <div className="info-item" style={{ marginTop: 10 }}>
+          <div className="k">付费转化策略</div>
+          <div className="v">{ai.paymentReason ? `${ai.paymentReason}；${ai.paymentStrategy}` : ai.paymentStrategy}</div>
+        </div>
+      )}
+      <div className="info-item" style={{ marginTop: 10 }}>
+        <div className="k">沟通建议</div>
+        <div className="v">{communication}</div>
+      </div>
+      {!!ai.suggestedActions?.length && (
+        <div className="info-item" style={{ marginTop: 10 }}>
+          <div className="k">跟进建议</div>
+          <div className="tag-row">
+            {ai.suggestedActions.map((a) => (
+              <span className="tag" key={a}>
+                {a}
+              </span>
             ))}
           </div>
         </div>
+      )}
+      <div className="info-item" style={{ marginTop: 10 }}>
+        <div className="k">风险说明</div>
+        <div className="v">{ai.riskNarrative || '—'}</div>
       </div>
-
-      <div className="card">
-        <div className="card-title">行为摘要</div>
-        <div className="card-sub">供教师参考，不作处分依据</div>
-        {ai ? (
-          <>
-            <div className="note-box">{ai.summary}</div>
-            <div className="ai-banner">
-              {ai.createdAt} · {ai.model} · 置信度 {ai.confidence}
+      {(ai.homeroomStrategy || ai.instructorStrategy || ai.assistantStrategy) && (
+        <div className="card-blocks" style={{ marginTop: 12 }}>
+          {ai.homeroomStrategy && (
+            <div className="chip-block">
+              <div className="chip-block-title">班主任（签约·家长）</div>
+              <div className="v">{ai.homeroomStrategy}</div>
             </div>
-          </>
-        ) : (
-          <div className="note-box">
-            尚未生成。请先录入每日学习，再点击「生成分析」。
-          </div>
-        )}
+          )}
+          {ai.instructorStrategy && (
+            <div className="chip-block">
+              <div className="chip-block-title">讲师（教学）</div>
+              <div className="v">{ai.instructorStrategy}</div>
+            </div>
+          )}
+          {ai.assistantStrategy && (
+            <div className="chip-block">
+              <div className="chip-block-title">助教（1对1）</div>
+              <div className="v">{ai.assistantStrategy}</div>
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 12 }}>
+        {ai.createdAt} · {ai.model} · 置信度 {ai.confidence}
       </div>
-
-      <div className="card">
-        <div className="card-title">性格 / 沟通</div>
-        <div className="card-sub">来自最近一次分析</div>
-        <div className="info-item">
-          <div className="k">学习者类型</div>
-          <div className="v">
-            {detail.student.personality?.type || ai?.learnerType || '—'}
-          </div>
-        </div>
-        <div className="info-item" style={{ marginTop: 10 }}>
-          <div className="k">沟通建议</div>
-          <div className="v">
-            {detail.student.personality?.communication ||
-              ai?.communicationTips ||
-              '—'}
-          </div>
-        </div>
-        <div className="info-item" style={{ marginTop: 10 }}>
-          <div className="k">家校建议</div>
-          <div className="v">{ai?.parentEngagementAdvice || '—'}</div>
-        </div>
-      </div>
-    </>
+    </div>
   )
 }
 
@@ -1113,10 +1454,6 @@ function DailyTab({
         </div>
       </div>
       <div className="card">
-        <div className="card-title">活跃度趋势</div>
-        <ActivityChart logs={logs} height={120} />
-      </div>
-      <div className="card">
         <div className="card-title">每日记录明细</div>
         <div style={{ overflowX: 'auto' }}>
           <table className="data">
@@ -1125,10 +1462,6 @@ function DailyTab({
                 <th scope="col">日期</th>
                 <th scope="col">星期</th>
                 <th scope="col">出勤</th>
-                <th scope="col">时长</th>
-                <th scope="col">作业</th>
-                <th scope="col">得分</th>
-                <th scope="col">课堂</th>
                 <th scope="col">点评</th>
               </tr>
             </thead>
@@ -1138,107 +1471,11 @@ function DailyTab({
                   <td className="mono">{l.date}</td>
                   <td>{l.weekday}</td>
                   <td>{l.attendance}</td>
-                  <td className="mono">{l.durationMin ? `${l.durationMin} min` : '—'}</td>
-                  <td>{l.homework}</td>
-                  <td className="mono">{l.hwScore ?? '—'}</td>
-                  <td className="mono">{l.classPerf || '—'}</td>
                   <td>{l.comment}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      </div>
-    </>
-  )
-}
-
-function StateTab({ detail, logs }: { detail: StudentDetail; logs: DailyLog[] }) {
-  const alerts = detail.metrics?.alerts || []
-  const ai = detail.aiProfile
-  const level = detail.metrics?.state.level || '未评估'
-  const color = STATE_COLOR[level] || 'gray'
-
-  return (
-    <>
-      <div className="card">
-        <div className="card-title">当前学习状态</div>
-        <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className={`badge ${color}`} style={{ fontSize: 14, padding: '6px 14px' }}>
-            {level}
-          </span>
-          <div style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.6, flex: 1, minWidth: 200 }}>
-            {ai?.riskNarrative || '暂无风险解读，可先查看下方预警规则。'}
-          </div>
-        </div>
-        {!!ai?.suggestedActions?.length && (
-          <div style={{ marginTop: 14 }}>
-            <div className="card-sub" style={{ marginBottom: 8 }}>
-              建议动作
-            </div>
-            <div className="tag-row">
-              {ai.suggestedActions.map((a) => (
-                <span className="tag ai" key={a}>
-                  {a}
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="card">
-        <div className="card-title">近窗口活跃度</div>
-        <div className="card-sub">每日 activity 指数（规则计算）</div>
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: 80 }}>
-          {logs.map((l) => (
-            <div
-              key={l.date}
-              title={`${l.date}: ${l.activity}`}
-              style={{
-                flex: 1,
-                height: `${Math.max(4, l.activity)}%`,
-                background: 'var(--accent)',
-                borderRadius: 3,
-                minWidth: 6,
-              }}
-            />
-          ))}
-        </div>
-      </div>
-
-      <div className="grid-2">
-        <div className="card">
-          <div className="card-title">预警规则检测</div>
-          <div className="rule-list">
-            {alerts.map((a) => (
-              <div className="rule-item" key={a.rule}>
-                <div className={`rule-icon ${a.hit ? 'hit' : 'pass'}`}>
-                  {a.hit ? '!' : '✓'}
-                </div>
-                <div className="rule-text">
-                  <div className="t">{a.rule}</div>
-                  <div className="d">{a.detail}</div>
-                </div>
-              </div>
-            ))}
-            {!alerts.length && <div className="note-box">暂无规则结果，请先录入日志。</div>}
-          </div>
-        </div>
-        <div className="card">
-          <div className="card-title">状态变更历史</div>
-          {detail.stateEvents.length ? (
-            <div className="timeline">
-              {detail.stateEvents.map((h, i) => (
-                <div className="t-item" key={`${h.date}-${i}`}>
-                  <div className="t-date">{h.date}</div>
-                  <div className="t-text">{h.text}</div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="note-box">暂无状态变更记录</div>
-          )}
         </div>
       </div>
     </>
@@ -1319,10 +1556,6 @@ function LogModal({
   const [form, setForm] = useState({
     date: today,
     attendance: '出勤',
-    durationMin: '',
-    homework: '已提交',
-    hwScore: '',
-    classPerf: '',
     comment: '',
   })
   const [loading, setLoading] = useState(false)
@@ -1331,19 +1564,11 @@ function LogModal({
     e.preventDefault()
     setLoading(true)
     try {
-      const result = await dataApi.upsertLog(studentId, form.date, {
+      await dataApi.upsertLog(studentId, form.date, {
         attendance: form.attendance,
-        durationMin: Number(form.durationMin) || 0,
-        homework: form.homework,
-        hwScore: form.hwScore === '' ? null : Number(form.hwScore),
-        classPerf: Number(form.classPerf) || 0,
         comment: form.comment,
       })
-      if (result.aiStatus === 'failed') {
-        toast.info('每日学习已保存；AI 画像更新失败，可稍后在画像页重新分析')
-      } else {
-        toast.success('每日学习已保存')
-      }
+      toast.success('每日出勤已保存')
       await onSaved()
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '保存失败')
@@ -1356,7 +1581,7 @@ function LogModal({
     <Portal>
       <div ref={modalRef} className="modal-backdrop" onClick={onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={onSubmit}>
-        <h2>录入每日学习</h2>
+        <h2>录入每日出勤</h2>
         <div className="grid-2">
           <div className="field">
             <label>日期</label>
@@ -1368,57 +1593,12 @@ function LogModal({
           </div>
           <div className="field">
             <label>出勤</label>
-            <select
-              value={form.attendance}
-              onChange={(e) => setForm({ ...form, attendance: e.target.value })}
-            >
-              {['出勤', '迟到', '请假', '缺勤'].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>在校时长（分钟）</label>
-            <input
-              type="number"
-              min={0}
-              value={form.durationMin}
-              onChange={(e) => setForm({ ...form, durationMin: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>作业</label>
-            <select
-              value={form.homework}
-              onChange={(e) => setForm({ ...form, homework: e.target.value })}
-            >
-              {['已提交', '迟交', '缺交'].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>作业得分</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={form.hwScore}
-              onChange={(e) => setForm({ ...form, hwScore: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>课堂表现</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={form.classPerf}
-              onChange={(e) => setForm({ ...form, classPerf: e.target.value })}
+            <DropdownSelect
+              value={(form.attendance as string) || '出勤'}
+              onChange={(v) => setForm({ ...form, attendance: v })}
+              options={['出勤', '迟到', '请假', '缺勤']}
+              width="100%"
+              ariaLabel="出勤"
             />
           </div>
         </div>

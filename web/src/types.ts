@@ -19,14 +19,45 @@ export interface User {
   classes: string[]
 }
 
-export type EnrollmentStatus = '在读' | '请假' | '休学' | '毕业' | '退学'
+export type EnrollmentStatus = '在读'
+/** 学习状态（业务枚举）：正常/试听/流失/休学/毕业 */
 export type LearningStateLevel =
   | '正常'
-  | '预警'
-  | '流失风险'
-  | '已暂停'
-  | '已结班'
-  | '不考核'
+  | '试听'
+  | '流失'
+  | '毕业'
+  | '休学'
+
+/** 内置问卷字段定义 */
+export interface SurveyField {
+  key: string
+  section: string
+  label: string
+  type: 'text' | 'select' | 'number' | 'date' | 'textarea' | 'radio' | 'checkbox'
+  options?: string[]
+  required?: boolean
+  /** 条件显示：父字段匹配时才展示/必填 */
+  visibleWhen?: { key: string; equals?: string; in?: string[] }
+  overlap?: string
+  placeholder?: string
+}
+
+export interface SurveyFormMeta {
+  className: string
+  title: string
+  fields: SurveyField[]
+}
+
+export interface SurveySubmission {
+  id: number
+  className: string
+  studentName: string
+  data: Record<string, unknown>
+  mergedStudentId?: string
+  status: 'pending' | 'merged'
+  submittedAt: string
+  mergedAt?: string
+}
 
 export interface Student {
   id: string
@@ -35,7 +66,7 @@ export interface Student {
   age: number
   className: string
   enrollDate: string
-  status: EnrollmentStatus
+  status?: EnrollmentStatus
   phone?: string
   note?: string
   education?: string
@@ -46,6 +77,7 @@ export interface Student {
   contracted?: '' | '是' | '否'
   contractDate?: string
   notContractReason?: string
+  survey?: Record<string, unknown>
   tags: string[]
   personality?: { type: string; motivation: string; communication: string }
 }
@@ -62,14 +94,13 @@ export interface CardRecord {
   content: string
   createdAt: string
   createdBy?: string
+  /** 记录人类型：讲师 / 助教 / 班主任 / 教研组 */
+  recorderType?: string
 }
 
-export interface RadarScores {
-  attendance: number
-  homework: number
-  participation: number
-  mastery: number
-  progress: number
+export interface PaginatedCardRecords {
+  records: CardRecord[]
+  total: number
 }
 
 export interface AlertHit {
@@ -79,24 +110,17 @@ export interface AlertHit {
 }
 
 export interface RuleMetrics {
-  radar: RadarScores
-  composite: number
   alerts: AlertHit[]
   state: { level: LearningStateLevel; color: string }
 }
 
 export type Attendance = '出勤' | '迟到' | '请假' | '缺勤'
-export type HomeworkStatus = '已提交' | '迟交' | '缺交'
 
 export interface DailyLog {
   studentId: string
   date: string
   weekday: string
   attendance: Attendance
-  durationMin: number
-  homework: HomeworkStatus
-  hwScore: number | null
-  classPerf: number
   comment: string
   activity: number
 }
@@ -112,6 +136,14 @@ export interface AiProfile {
   riskNarrative: string
   suggestedActions: string[]
   confidence: 'high' | 'medium' | 'low'
+  studentCategory: '正常' | '特殊'
+  teachingStrategy: string
+  paymentLevel: '正常' | '需关注' | '缴费困难'
+  paymentReason: string
+  paymentStrategy: string
+  homeroomStrategy: string
+  instructorStrategy: string
+  assistantStrategy: string
   model: string
   promptVersion: string
   createdAt: string
@@ -128,9 +160,20 @@ export interface StateEvent {
 export interface StudentListItem {
   student: Pick<
     Student,
-    'id' | 'name' | 'gender' | 'age' | 'className' | 'enrollDate' | 'status' | 'tags'
+    | 'id'
+    | 'name'
+    | 'gender'
+    | 'age'
+    | 'className'
+    | 'enrollDate'
+    | 'tags'
+    | 'note'
   >
   metrics: RuleMetrics | null
+  /** 近 14 天请假/迟到明细 */
+  anomalies: Array<{ date: string; attendance: string }>
+  /** 签约流失风险：未签约且入学满 7 天（第 8 天起） */
+  contractRisk: boolean
 }
 
 export interface StudentDetail {
@@ -140,9 +183,43 @@ export interface StudentDetail {
   stateEvents: StateEvent[]
 }
 
+/** 班级分析中单名学生结果（含是否成功兜底） */
+export interface ClassStudentResult extends Omit<AiProfile, 'id' | 'studentId' | 'model' | 'promptVersion' | 'createdAt'> {
+  id: string
+  name: string
+  /** 是否成功生成本次结果（模型输出缺失/非法时后端兜底为 false） */
+  ok: boolean
+}
+
+/** 班级级学员分析快照（一次一键分析的全班结果，后端入库留档） */
+export interface ClassAnalysisSnapshot {
+  className: string
+  total: number
+  ok: number
+  generatedAt: string
+  model: string
+  promptVersion: string
+  distribution: {
+    studentCategory: { 正常: number; 特殊: number }
+    paymentLevel: { 正常: number; 需关注: number; 缴费困难: number }
+  }
+  /* 重点风险名单：学习状态为流失，或付费倾向为缴费困难的学生 */
+  riskStudents: Array<{ id: string; name: string; level: string }>
+  students: ClassStudentResult[]
+}
+
+export interface ClassAnalysisRecord {
+  id: number
+  className: string
+  snapshot: ClassAnalysisSnapshot
+  createdAt: string
+}
+
 export interface Kpis {
   total: number
-  active: number
-  warnRisk: number
-  onLeave: number
+  trial: number
+  normal: number
+  risk: number
+  graduated: number
+  paused: number
 }

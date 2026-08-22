@@ -27,7 +27,6 @@ export function buildStudentAiContext(input: BuildContextInput): StudentAiContex
       id: student.id,
       name: student.name,
       className: student.className,
-      status: student.status,
       enrollDate: student.enrollDate,
       note: student.note,
       tags: student.tags,
@@ -35,10 +34,9 @@ export function buildStudentAiContext(input: BuildContextInput): StudentAiContex
       major: student.major,
       contracted: student.contracted,
       contractFeedback: student.contractFeedback,
+      survey: student.survey || undefined,
     },
     metrics: {
-      radar: metrics.radar,
-      composite: metrics.composite,
       state: metrics.state.level,
       alertsHit: metrics.alerts.filter((a) => a.hit).map((a) => a.rule),
       alertsDetail: metrics.alerts,
@@ -46,11 +44,7 @@ export function buildStudentAiContext(input: BuildContextInput): StudentAiContex
     recentLogs: recent.map((l) => ({
       date: l.date,
       attendance: l.attendance,
-      homework: l.homework,
-      hwScore: l.hwScore,
-      classPerf: l.classPerf,
       comment: l.comment,
-      activity: l.activity,
     })),
     cardRecords: cards.map((c) => ({
       kind: c.kind === 'learning' ? '学习态度' : '学勤生活',

@@ -1,3 +1,5 @@
+import { withBase } from '../lib/base'
+
 const TOKEN_KEY = 'wenjuan_token'
 
 export function getToken() {
@@ -24,13 +26,14 @@ export async function api<T>(
   opts: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(opts.headers)
-  if (!headers.has('Content-Type') && opts.body) {
+  const isFormData = opts.body instanceof FormData
+  if (!isFormData && !headers.has('Content-Type') && opts.body) {
     headers.set('Content-Type', 'application/json')
   }
   const token = getToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const res = await fetch(path, { ...opts, headers })
+  const res = await fetch(withBase(path), { ...opts, headers })
   const json = (await res.json()) as {
     ok: boolean
     data?: T

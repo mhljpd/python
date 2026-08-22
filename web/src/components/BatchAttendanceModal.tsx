@@ -5,6 +5,7 @@ import { useModalFocus } from '../hooks/useModalFocus'
 import type { Attendance, StudentListItem } from '../types'
 import { Portal } from './Portal'
 import { DateField } from './DateField'
+import { DropdownSelect } from './DropdownSelect'
 import { useToast } from './Toast'
 
 const ATTENDANCE_OPTS: Attendance[] = ['出勤', '迟到', '请假', '缺勤']
@@ -12,7 +13,7 @@ const ATTENDANCE_OPTS: Attendance[] = ['出勤', '迟到', '请假', '缺勤']
 interface Row {
   id: string
   name: string
-  status: string
+  level: string
   checked: boolean
   attendance: Attendance
 }
@@ -22,6 +23,10 @@ interface Props {
   defaultClassName: string
   onClose: () => void
   onSaved: () => void | Promise<void>
+}
+
+function isActiveLearner(level: string) {
+  return level !== '流失' && level !== '毕业'
 }
 
 export function BatchAttendanceModal({ classes, defaultClassName, onClose, onSaved }: Props) {
@@ -42,14 +47,16 @@ export function BatchAttendanceModal({ classes, defaultClassName, onClose, onSav
     setRows(null)
     const items = await dataApi.students({ className })
     setRows(
-      items.map((it: StudentListItem) => ({
-        id: it.student.id,
-        name: it.student.name,
-        status: it.student.status,
-        // 在读默认勾选；请假/休学等默认跳过
-        checked: it.student.status === '在读',
-        attendance: '出勤',
-      })),
+      items.map((it: StudentListItem) => {
+        const level = it.metrics?.state.level || ''
+        return {
+          id: it.student.id,
+          name: it.student.name,
+          level,
+          checked: isActiveLearner(level),
+          attendance: '出勤' as Attendance,
+        }
+      }),
     )
   }, [className])
 
@@ -100,10 +107,6 @@ export function BatchAttendanceModal({ classes, defaultClassName, onClose, onSav
         try {
           await dataApi.upsertLog(r.id, date, {
             attendance: r.attendance,
-            homework: '已提交',
-            durationMin: 0,
-            hwScore: null,
-            classPerf: 0,
             comment: '',
           })
           okCount++
@@ -143,19 +146,22 @@ export function BatchAttendanceModal({ classes, defaultClassName, onClose, onSav
           </div>
           <div className="field">
             <label>班级 *</label>
-            <select value={className} onChange={(e) => setClassName(e.target.value)}>
-              {classes.length === 0 && <option value="">（无可用班级）</option>}
-              {classes.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <DropdownSelect
+              value={className || ''}
+              onChange={(v) => setClassName(v)}
+              options={
+                classes.length === 0
+                  ? [{ value: '', label: '（无可用班级）' }]
+                  : classes.map((c) => ({ value: c, label: c }))
+              }
+              width="100%"
+              ariaLabel="班级"
+            />
           </div>
         </div>
         <div className="batch-toolbar">
           <span className="roster-count">
-            已选 {checkedCount} / {rows?.length ?? 0} 人（在读默认勾选）
+            已选 {checkedCount} / {rows?.length ?? 0} 人（流失/毕业默认不选）
           </span>
           <button type="button" className="btn-ghost" onClick={toggleAll} disabled={!rows?.length}>
             {rows && rows.length > 0 && checkedCount === rows.length ? '全不选' : '全选'}
@@ -176,19 +182,19 @@ export function BatchAttendanceModal({ classes, defaultClassName, onClose, onSav
                     onChange={() => toggleRow(i)}
                   />
                   <span className="batch-name">{r.name}</span>
-                  {r.status !== '在读' && <span className="batch-status">{r.status}</span>}
+                  {(r.level === '流失' || r.level === '毕业') && (
+                    <span className="batch-status">{r.level}</span>
+                  )}
                 </label>
-                <select
+                <DropdownSelect
                   value={r.attendance}
+                  onChange={(v) => patchRow(i, { attendance: v as Attendance })}
+                  options={ATTENDANCE_OPTS}
                   disabled={!r.checked}
-                  onChange={(e) => patchRow(i, { attendance: e.target.value as Attendance })}
-                >
-                  {ATTENDANCE_OPTS.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
+                  triggerClassName="dropdown-inline"
+                  width={86}
+                  ariaLabel={`${r.name} 出勤`}
+                />
               </div>
             ))
           )}

@@ -5,9 +5,14 @@ import { AuthProvider } from './auth/AuthContext'
 import App from './App'
 import './index.css'
 
+const basename = (() => {
+  const raw = import.meta.env.BASE_URL || '/'
+  return raw === '/' ? '/' : raw.replace(/\/$/, '')
+})()
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={basename}>
       <AuthProvider>
         <App />
       </AuthProvider>

@@ -1,4 +1,5 @@
 import {
+  analyzeClassPortrait,
   analyzeStudentPortrait,
   type LlmClient,
 } from './ai/analyze.js'
@@ -7,17 +8,13 @@ import * as store from '../repos/store.js'
 import { resolveLlmSettings } from '../config.js'
 import type {
   AiProfileRecord,
-  LearningStateLevel,
+  ClassAnalysisSnapshot,
   RuleMetrics,
+  Student,
 } from '../types.js'
 
 export interface PipelineDeps {
   getLlm: () => LlmClient
-  getAiCooldownHours?: () => number
-}
-
-function hoursSince(iso: string): number {
-  return (Date.now() - new Date(iso).getTime()) / 36e5
 }
 
 export function onDailyLogsChanged(studentId: string): {
@@ -31,7 +28,13 @@ export function onDailyLogsChanged(studentId: string): {
   const prevEvents = store.listStateEvents(studentId)
   const prevLevel = prevEvents[0]?.toLevel
 
-  const metrics = runRuleEngine(student, logs)
+  // 学习状态为手动标记，规则引擎保留当前值（默认「正常」），不因出勤自动覆盖；
+  // 但签约后自动联动为「正常」：已签约 -> 学习状态自动置「正常」（学生仍可手动调整）
+  const metrics = runRuleEngine(logs, store.getStudentState(studentId))
+  const contractLinked = student.contracted === '是' && metrics.state.level !== '正常'
+  if (contractLinked) {
+    metrics.state = { level: '正常', color: 'ok' }
+  }
   store.saveMetrics(studentId, metrics)
 
   const stateChanged = Boolean(prevLevel && prevLevel !== metrics.state.level)
@@ -43,9 +46,11 @@ export function onDailyLogsChanged(studentId: string): {
         date: new Date().toISOString().slice(0, 10),
         fromLevel: prevLevel,
         toLevel: metrics.state.level,
-        text: prevLevel
-          ? `学习状态由「${prevLevel}」变更为「${metrics.state.level}」：规则引擎自动评估`
-          : `学习状态初始化为「${metrics.state.level}」：规则引擎自动评估`,
+        text: contractLinked
+          ? `签约完成，学习状态自动更新为「正常」`
+          : prevLevel
+            ? `学习状态由「${prevLevel}」变更为「${metrics.state.level}」：规则引擎自动评估`
+            : `学习状态初始化为「${metrics.state.level}」：规则引擎自动评估`,
       })
     }
   }
@@ -53,28 +58,19 @@ export function onDailyLogsChanged(studentId: string): {
   return { metrics, stateChanged }
 }
 
-export async function shouldRunAi(
+export type AiRefreshStatus = 'ok' | 'skipped' | 'failed'
+
+export async function refreshStudentPipeline(
   deps: PipelineDeps,
   studentId: string,
-  opts: {
-    force?: boolean
-    stateChanged?: boolean
-    stateLevel?: LearningStateLevel
-  },
-): Promise<boolean> {
-  if (opts.force) return true
-  const cooldown = deps.getAiCooldownHours?.() ?? 24
-  const latest = store.getLatestAiProfile(studentId)
-
-  if (
-    opts.stateChanged &&
-    (opts.stateLevel === '预警' || opts.stateLevel === '流失风险')
-  ) {
-    return true
-  }
-
-  if (!latest) return true
-  return hoursSince(latest.createdAt) >= cooldown
+): Promise<{
+  metrics: RuleMetrics
+  ai: AiProfileRecord | null
+  aiStatus: AiRefreshStatus
+}> {
+  // 保存学籍/日志仅重算规则指标，不自动触发 AI；AI 分析只能由手动「生成分析」触发
+  const { metrics } = onDailyLogsChanged(studentId)
+  return { metrics, ai: null, aiStatus: 'skipped' }
 }
 
 export async function runAiForStudent(
@@ -88,10 +84,11 @@ export async function runAiForStudent(
   const student = store.getStudent(studentId)
   if (!student) throw new Error('学生不存在')
   const logs = store.listLogs(studentId, 21)
-  const metrics = runRuleEngine(student, logs)
+  const metrics = runRuleEngine(logs, store.getStudentState(studentId))
   store.saveMetrics(studentId, metrics)
   const stateHistory = store.listStateEvents(studentId)
-  const cardRecords = store.listCardRecords(studentId)
+  // 与 buildStudentAiContext 的截断设计保持一致：取最近 20 条沟通/学习记录
+  const cardRecords = store.listCardRecords(studentId, undefined, 1, 20).records
 
   const record = await analyzeStudentPortrait({
     student,
@@ -115,32 +112,93 @@ export async function runAiForStudent(
   return record
 }
 
-export type AiRefreshStatus = 'ok' | 'skipped' | 'failed'
-
-export async function refreshStudentPipeline(
+/**
+ * 班级级一键分析：把全班学生数据打包进一次 LLM 请求，一次性返回全班画像。
+ * 逐学生回写 ai_profiles 与人格建议，并聚合生成班级快照入库（class_analyses）。
+ */
+export async function runAiForClass(
   deps: PipelineDeps,
-  studentId: string,
-  opts?: { forceAi?: boolean },
-): Promise<{
-  metrics: RuleMetrics
-  ai: AiProfileRecord | null
-  aiStatus: AiRefreshStatus
-}> {
-  const { metrics, stateChanged } = onDailyLogsChanged(studentId)
+  classStudents: Student[],
+  createdBy?: string,
+): Promise<ClassAnalysisSnapshot> {
+  if (!resolveLlmSettings().apiKey) {
+    throw new Error('尚未配置分析 API Key，请先在「分析配置」中填写 DeepSeek 的 Key')
+  }
 
-  const run = await shouldRunAi(deps, studentId, {
-    force: opts?.forceAi,
-    stateChanged,
-    stateLevel: metrics.state.level,
+  // 预计算每位学生的上下文与指标
+  const inputs = classStudents.map((student) => {
+    const logs = store.listLogs(student.id, 21)
+    const metrics = runRuleEngine(logs, store.getStudentState(student.id))
+    store.saveMetrics(student.id, metrics)
+    return {
+      student,
+      metrics,
+      logs,
+      stateHistory: store.listStateEvents(student.id),
+      cardRecords: store.listCardRecords(student.id, undefined, 1, 20).records,
+    }
   })
 
-  if (!run) return { metrics, ai: null, aiStatus: 'skipped' }
+  const llm = deps.getLlm()
+  const { map, model, promptVersion, generatedAt } = await analyzeClassPortrait({
+    students: inputs,
+    llm,
+  })
 
-  try {
-    const ai = await runAiForStudent(deps, studentId)
-    return { metrics, ai, aiStatus: 'ok' }
-  } catch (err) {
-    console.error('AI analyze failed:', err)
-    return { metrics, ai: null, aiStatus: 'failed' }
+  const distribution: ClassAnalysisSnapshot['distribution'] = {
+    studentCategory: { 正常: 0, 特殊: 0 },
+    paymentLevel: { 正常: 0, 需关注: 0, 缴费困难: 0 },
   }
+  const riskStudents: ClassAnalysisSnapshot['riskStudents'] = []
+  const students: ClassAnalysisSnapshot['students'] = []
+
+  for (const input of inputs) {
+    const s = input.student
+    const res = map.get(s.id)
+
+    if (res) {
+      const record: AiProfileRecord = {
+        ...res,
+        studentId: s.id,
+        model,
+        promptVersion,
+        createdAt: generatedAt,
+      }
+      store.saveAiProfile(record)
+      store.patchStudent(s.id, {
+        personality: {
+          type: res.learnerType,
+          motivation: s.personality?.motivation?.trim() || '',
+          communication: res.communicationTips,
+        },
+      })
+      distribution.studentCategory[res.studentCategory]++
+      distribution.paymentLevel[res.paymentLevel]++
+      if (res.paymentLevel === '缴费困难') {
+        riskStudents.push({ id: s.id, name: s.name, level: '缴费困难' })
+      }
+      students.push({ id: s.id, name: s.name, ...res, ok: true })
+    } else {
+      students.push(store.fallbackClassStudent(s.id, s.name))
+    }
+
+    // 学习状态为流失的学生同样纳入风险名单（与 AI 结果无关的规则层风险）
+    if (input.metrics.state.level === '流失' && !riskStudents.some((r) => r.id === s.id)) {
+      riskStudents.push({ id: s.id, name: s.name, level: '流失' })
+    }
+  }
+
+  const snapshot: ClassAnalysisSnapshot = {
+    className: classStudents[0]?.className ?? '',
+    total: inputs.length,
+    ok: students.filter((s) => s.ok).length,
+    generatedAt,
+    model,
+    promptVersion,
+    distribution,
+    riskStudents,
+    students,
+  }
+  store.saveClassAnalysis(snapshot.className, snapshot, createdBy)
+  return snapshot
 }

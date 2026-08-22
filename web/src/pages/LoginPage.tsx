@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate, Link } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { LogoWithText } from '../components/Logo'
@@ -51,6 +51,9 @@ export function LoginPage() {
         <button className="btn-primary" style={{ width: '100%' }} disabled={loading}>
           {loading ? '登录中…' : '登录'}
         </button>
+        <p style={{ marginTop: 12, textAlign: 'center', fontSize: 13 }}>
+          首次部署？ <Link to="/register">注册管理员</Link>
+        </p>
       </form>
     </div>
   )
