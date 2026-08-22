@@ -11,15 +11,16 @@ export const ROLE_LABELS: Record<Role, string> = {
 export function roleNeedsClasses(role: Role): boolean {
   return role !== 'admin'
 }
-export type EnrollmentStatus = '在读' | '请假' | '休学' | '毕业' | '退学'
+/** @deprecated 学籍状态已废弃，库表仍保留 NOT NULL，写入时一律用此占位 */
+export const LEGACY_ENROLLMENT_STATUS = '在读' as const
+export type EnrollmentStatus = typeof LEGACY_ENROLLMENT_STATUS
+/** 学习状态（业务枚举）：正常/试听/流失/休学/毕业 */
 export type LearningStateLevel =
   | '正常'
   | '试听'
   | '流失'
   | '毕业'
-  | '已暂停'
-  | '已结班'
-  | '不考核'
+  | '休学'
 export type Attendance = '出勤' | '迟到' | '请假' | '缺勤'
 
 export interface UserPublic {
@@ -124,7 +125,6 @@ export interface StudentAiContext {
     id: string
     name: string
     className: string
-    status: EnrollmentStatus
     enrollDate: string
     note?: string
     tags?: string[]
@@ -239,6 +239,11 @@ export interface SurveyField {
   type: 'text' | 'select' | 'number' | 'date' | 'textarea' | 'radio' | 'checkbox'
   options?: string[]
   required?: boolean
+  /**
+   * 条件显示：父字段等于某值 / 落在集合内时才展示。
+   * 隐藏时不校验 required，提交时也不入库。
+   */
+  visibleWhen?: { key: string; equals?: string; in?: string[] }
   /** 与学籍档案重叠的字段名（合并时写入该档案列） */
   overlap?: string
   placeholder?: string

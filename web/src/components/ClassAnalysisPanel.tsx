@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Portal } from './Portal'
+import { DropdownSelect } from './DropdownSelect'
 import { dataApi } from '../api'
 import type {
   ClassAnalysisRecord,
@@ -122,17 +123,18 @@ export function ClassAnalysisPanel({
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '16px 20px', borderBottom: '1px solid var(--divider)' }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>班级学员分析 · {className}</h2>
             {records.length > 1 && (
-              <select
-                value={activeId ?? ''}
-                onChange={(e) => setActiveId(Number(e.target.value))}
-                style={{ marginLeft: 'auto', maxWidth: 300 }}
-              >
-                {records.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {timeLabel(r.createdAt)}（成功 {r.snapshot.ok}/{r.snapshot.total}）
-                  </option>
-                ))}
-              </select>
+              <div style={{ marginLeft: 'auto' }}>
+                <DropdownSelect
+                  value={activeId ?? records[0].id}
+                  onChange={(v) => setActiveId(Number(v))}
+                  options={records.map((r) => ({
+                    value: r.id,
+                    label: `${timeLabel(r.createdAt)}（成功 ${r.snapshot.ok}/${r.snapshot.total}）`,
+                  }))}
+                  width={300}
+                  ariaLabel="选择分析记录"
+                />
+              </div>
             )}
             <button type="button" className="btn-ghost" onClick={onClose} aria-label="关闭">
               ✕

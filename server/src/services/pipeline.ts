@@ -28,9 +28,9 @@ export function onDailyLogsChanged(studentId: string): {
   const prevEvents = store.listStateEvents(studentId)
   const prevLevel = prevEvents[0]?.toLevel
 
-  // 学习状态为手动标记，规则引擎保留当前值（默认「正常」），不因出勤/学籍自动覆盖；
+  // 学习状态为手动标记，规则引擎保留当前值（默认「正常」），不因出勤自动覆盖；
   // 但签约后自动联动为「正常」：已签约 -> 学习状态自动置「正常」（学生仍可手动调整）
-  const metrics = runRuleEngine(student, logs, store.getStudentState(studentId))
+  const metrics = runRuleEngine(logs, store.getStudentState(studentId))
   const contractLinked = student.contracted === '是' && metrics.state.level !== '正常'
   if (contractLinked) {
     metrics.state = { level: '正常', color: 'ok' }
@@ -84,10 +84,11 @@ export async function runAiForStudent(
   const student = store.getStudent(studentId)
   if (!student) throw new Error('学生不存在')
   const logs = store.listLogs(studentId, 21)
-  const metrics = runRuleEngine(student, logs, store.getStudentState(studentId))
+  const metrics = runRuleEngine(logs, store.getStudentState(studentId))
   store.saveMetrics(studentId, metrics)
   const stateHistory = store.listStateEvents(studentId)
-  const cardRecords = store.listCardRecords(studentId).records
+  // 与 buildStudentAiContext 的截断设计保持一致：取最近 20 条沟通/学习记录
+  const cardRecords = store.listCardRecords(studentId, undefined, 1, 20).records
 
   const record = await analyzeStudentPortrait({
     student,
@@ -127,14 +128,14 @@ export async function runAiForClass(
   // 预计算每位学生的上下文与指标
   const inputs = classStudents.map((student) => {
     const logs = store.listLogs(student.id, 21)
-    const metrics = runRuleEngine(student, logs, store.getStudentState(student.id))
+    const metrics = runRuleEngine(logs, store.getStudentState(student.id))
     store.saveMetrics(student.id, metrics)
     return {
       student,
       metrics,
       logs,
       stateHistory: store.listStateEvents(student.id),
-      cardRecords: store.listCardRecords(student.id).records,
+      cardRecords: store.listCardRecords(student.id, undefined, 1, 20).records,
     }
   })
 

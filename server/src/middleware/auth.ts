@@ -4,6 +4,9 @@ import { config } from '../config.js'
 import * as store from '../repos/store.js'
 import type { Role, UserPublic } from '../types.js'
 
+// 班级访问控制为纯函数，独立成模块以便脱离数据库副作用进行测试
+export { allowedClassesOf, canAccessStudent } from '../lib/access.js'
+
 export type AuthRequest = Request & {
   user?: UserPublic
 }
@@ -37,15 +40,4 @@ export function requireRole(...roles: Role[]) {
     }
     next()
   }
-}
-
-/** teacher 只能访问自己班级；admin 不限 */
-export function allowedClassesOf(user: UserPublic): string[] | null {
-  if (user.role === 'admin') return null
-  return user.classes
-}
-
-export function canAccessStudent(user: UserPublic, className: string): boolean {
-  if (user.role === 'admin') return true
-  return Array.isArray(user.classes) && user.classes.includes(className)
 }

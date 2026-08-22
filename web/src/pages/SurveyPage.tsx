@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { surveyApi } from '../api'
 import { DateField } from '../components/DateField'
 import type { SurveyField, SurveyFormMeta } from '../types'
 
-function HoverSelect({
+/** H5 自定义下拉：点击展开，悬停/点选有丝滑过渡 */
+function H5Select({
   value,
   options,
   placeholder = '请选择',
@@ -16,57 +17,127 @@ function HoverSelect({
   onChange: (v: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onDoc(e: MouseEvent) {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const items = useMemo(
+    () => [{ value: '', label: placeholder }, ...options.map((o) => ({ value: o, label: o }))],
+    [options, placeholder],
+  )
+
   return (
-    <div
-      className="class-dropdown survey-select-wrap"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
+    <div className={`h5-select-wrap ${open ? 'open' : ''}`} ref={wrapRef}>
       <button
         type="button"
-        className="class-dropdown-trigger survey-select-trigger"
+        className={`h5-select-trigger ${value ? '' : 'is-placeholder'}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
       >
-        <span className={value ? '' : 'placeholder'}>
-          {value || placeholder}
-        </span>
+        <span>{value || placeholder}</span>
         <svg
-          width="12"
-          height="12"
+          className={`h5-select-chevron ${open ? 'open' : ''}`}
+          width="14"
+          height="14"
           viewBox="0 0 12 12"
           aria-hidden
-          className={open ? 'chevron open' : 'chevron'}
         >
           <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
       </button>
       {open && (
-        <div className="class-dropdown-panel survey-panel-anim">
-          <div
-            className={`class-dropdown-item ${!value ? 'selected' : ''}`}
-            onClick={() => {
-              onChange('')
-              setOpen(false)
-            }}
-          >
-            {placeholder}
-          </div>
-          {options.map((o) => (
-            <div
-              key={o}
-              className={`class-dropdown-item ${value === o ? 'selected' : ''}`}
-              onClick={() => {
-                onChange(o)
-                setOpen(false)
-              }}
-            >
-              {o}
-            </div>
-          ))}
-        </div>
+        <ul className="h5-select-panel" role="listbox">
+          {items.map((item) => {
+            const selected = value === item.value
+            return (
+              <li key={item.label + item.value} role="option" aria-selected={selected}>
+                <button
+                  type="button"
+                  className={`h5-select-option ${selected ? 'selected' : ''}`}
+                  onClick={() => {
+                    onChange(item.value)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="h5-select-option-label">{item.label}</span>
+                  <span className={`h5-select-check ${selected ? 'show' : ''}`} aria-hidden>
+                    ✓
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
       )}
     </div>
   )
 }
+
+/** 「是（请填写…）」类选项：仅用括号前的短前缀拼自定义值，避免误切「单位：年」 */
+function specialBase(option: string) {
+  return option.split('（')[0]
+}
+
+function specialPrefix(option: string) {
+  return `${specialBase(option)}：`
+}
+
+function isSpecialOptionLabel(option: string) {
+  return option === '其他' || option.includes('请填写')
+}
+
+function isSpecialValue(value: string, specialOption: string) {
+  return value === specialOption || value.startsWith(specialPrefix(specialOption))
+}
+
+function parseSpecialExtra(value: string, specialOption: string) {
+  const prefix = specialPrefix(specialOption)
+  if (value.startsWith(prefix)) return value.slice(prefix.length)
+  return ''
+}
+
+function parentMatches(
+  values: Record<string, string | string[]>,
+  when: NonNullable<SurveyField['visibleWhen']>,
+) {
+  const raw = values[when.key]
+  const parent = Array.isArray(raw) ? '' : String(raw ?? '')
+  if (when.equals !== undefined) return parent === when.equals
+  if (when.in) return when.in.includes(parent)
+  return true
+}
+
+function isFieldVisible(
+  field: SurveyField,
+  values: Record<string, string | string[]>,
+) {
+  if (!field.visibleWhen) return true
+  return parentMatches(values, field.visibleWhen)
+}
+
+function isFieldEffectivelyRequired(
+  field: SurveyField,
+  values: Record<string, string | string[]>,
+) {
+  return !!field.required && isFieldVisible(field, values)
+}
+
+const CN_MOBILE = /^1\d{10}$/
 
 function RadioGroup({
   field,
@@ -77,94 +148,45 @@ function RadioGroup({
   value: string
   onChange: (v: string) => void
 }) {
-  // 找到包含"其他"或"请填写"的选项作为可内联输入的选项
-  const specialOption = field.options?.find(
-    (o) => o.includes('其他') || o.includes('请填写')
-  )
-  const [otherText, setOtherText] = useState('')
-
-  function isSpecialSelected() {
-    if (!specialOption) return false
-    // 值以该选项开头（自定义提交时格式为 "选项：内容"）
-    return value === specialOption || value.startsWith(`${specialOption.split('（')[0]}：`)
-  }
-
-  function commitOther() {
-    if (!specialOption || !otherText.trim()) {
-      setOtherText('')
-      onChange(specialOption || '')
-      return
-    }
-    const base = specialOption.split('（')[0]
-    onChange(`${base}：${otherText.trim()}`)
-    setOtherText('')
-  }
+  const specialOption = field.options?.find(isSpecialOptionLabel)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="h5-option-list">
       {(field.options || []).map((o) => {
-        const selected = isSpecialSelected() ? o === specialOption : value === o
-        const showInline = specialOption === o && isSpecialSelected()
-        const displayValue =
-          showInline && value.includes('：') ? value.split('：').slice(1).join('：') : ''
+        const isSpecial = specialOption === o
+        const selected = specialOption && isSpecialValue(value, specialOption)
+          ? isSpecial
+          : value === o
+        const showExtra = isSpecial && !!specialOption && isSpecialValue(value, specialOption)
+        const extra = specialOption ? parseSpecialExtra(value, specialOption) : ''
 
         return (
-          <div key={o} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 14,
-                cursor: 'pointer',
-              }}
-            >
+          <div key={o} className="h5-option-block">
+            <label className={`h5-option ${selected ? 'selected' : ''}`}>
               <input
                 type="radio"
                 name={field.key}
                 checked={selected}
-                onChange={() => {
-                  onChange(o)
-                  setOtherText('')
-                }}
-                style={{ width: 16, height: 16 }}
+                onChange={() => onChange(o)}
               />
-              {o}
+              <span>{o}</span>
             </label>
-            {showInline && (
-              <div style={{ display: 'flex', gap: 4, flex: 1 }}>
+            {showExtra && specialOption && (
+              <div className="h5-other-box">
                 <input
                   type="text"
-                  value={otherText || displayValue}
-                  placeholder={o.includes('其他') ? '请说明具体内容' : '请填写'}
-                  style={{
-                    flex: 1,
-                    padding: '4px 8px',
-                    border: '1px solid var(--panel-border)',
-                    borderRadius: 4,
-                    fontSize: 13,
-                    background: 'var(--bg-1)',
-                    color: 'var(--text-1)',
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      commitOther()
-                    }
-                  }}
-                  onChange={(e) => setOtherText(e.target.value)}
-                  onBlur={() => {
-                    if (otherText.trim()) commitOther()
+                  className="h5-input"
+                  value={extra}
+                  placeholder={
+                    o.includes('其他')
+                      ? '请说明具体内容'
+                      : '请填写行业及时长，单位：年'
+                  }
+                  onChange={(e) => {
+                    const t = e.target.value
+                    onChange(t.trim() ? `${specialPrefix(specialOption)}${t}` : specialOption)
                   }}
                 />
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={commitOther}
-                >
-                  确定
-                </button>
               </div>
             )}
           </div>
@@ -183,90 +205,67 @@ function CheckboxGroup({
   value: string[]
   onChange: (v: string[]) => void
 }) {
-  const specialOption = field.options?.find(
-    (o) => o.includes('其他')
-  )
-  const [otherText, setOtherText] = useState('')
+  const specialOption = field.options?.find(isSpecialOptionLabel)
 
   function toggle(option: string) {
-    if (value.includes(option)) {
-      const next = value.filter((v) => v !== option && !v.startsWith(`${option.split('（')[0]}：`))
-      onChange(next)
-      if (option === specialOption) setOtherText('')
+    const base = specialBase(option)
+    const prefix = specialPrefix(option)
+    const related = (v: string) => v === option || v.startsWith(prefix) || v === base
+    if (value.some(related)) {
+      onChange(value.filter((v) => !related(v)))
     } else {
       onChange([...value, option])
     }
   }
 
-  function commitOther() {
-    if (!specialOption || !otherText.trim()) return
-    const base = specialOption.split('（')[0]
-    const custom = `${base}：${otherText.trim()}`
-    const next = value.filter((v) => v !== specialOption)
-    next.push(custom)
-    onChange(next)
-    setOtherText('')
-  }
+  const hasSpecial =
+    !!specialOption &&
+    value.some((v) => isSpecialValue(v, specialOption) || v === specialOption)
 
-  const hasSpecial = specialOption && (value.includes(specialOption) || value.some(v => v.startsWith(`${specialOption.split('（')[0]}：`)))
+  const extra =
+    specialOption
+      ? value.map((v) => parseSpecialExtra(v, specialOption)).find(Boolean) || ''
+      : ''
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="h5-option-list">
       {(field.options || []).map((o) => {
-        const isChecked = value.includes(o) || value.some(v => v.startsWith(`${o.split('（')[0]}：`))
+        const isSpecial = specialOption === o
+        const isChecked = isSpecial
+          ? hasSpecial
+          : value.includes(o)
         return (
-          <div key={o} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                fontSize: 14,
-                cursor: 'pointer',
-              }}
-            >
+          <div key={o} className="h5-option-block">
+            <label className={`h5-option ${isChecked ? 'selected' : ''}`}>
               <input
                 type="checkbox"
                 checked={isChecked}
                 onChange={() => toggle(o)}
-                style={{ width: 16, height: 16 }}
               />
-              {o}
+              <span>{o}</span>
             </label>
-            {specialOption === o && hasSpecial && (
-              <div style={{ display: 'flex', gap: 4, flex: 1 }}>
+            {isSpecial && hasSpecial && specialOption && (
+              <div className="h5-other-box">
                 <input
                   type="text"
-                  value={otherText}
+                  className="h5-input"
+                  value={extra}
                   placeholder="请说明具体内容"
-                  style={{
-                    flex: 1,
-                    padding: '4px 8px',
-                    border: '1px solid var(--panel-border)',
-                    borderRadius: 4,
-                    fontSize: 13,
-                    background: 'var(--bg-1)',
-                    color: 'var(--text-1)',
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      commitOther()
-                    }
-                  }}
-                  onChange={(e) => setOtherText(e.target.value)}
-                  onBlur={() => {
-                    if (otherText.trim()) commitOther()
+                  onChange={(e) => {
+                    const t = e.target.value
+                    const next = value.filter(
+                      (v) =>
+                        v !== specialOption &&
+                        !v.startsWith(specialPrefix(specialOption)),
+                    )
+                    next.push(
+                      t.trim()
+                        ? `${specialPrefix(specialOption)}${t}`
+                        : specialOption,
+                    )
+                    onChange(next)
                   }}
                 />
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={commitOther}
-                >
-                  确定
-                </button>
               </div>
             )}
           </div>
@@ -285,7 +284,6 @@ function FieldInput({
   value: string | string[]
   onChange: (v: string | string[]) => void
 }) {
-  const required = field.required
   if (field.type === 'checkbox') {
     return (
       <CheckboxGroup
@@ -297,8 +295,8 @@ function FieldInput({
   }
   if (field.type === 'select') {
     return (
-      <HoverSelect
-        value={value}
+      <H5Select
+        value={typeof value === 'string' ? value : ''}
         options={field.options || []}
         onChange={onChange}
       />
@@ -314,12 +312,19 @@ function FieldInput({
     )
   }
   if (field.type === 'date') {
-    return <DateField value={value} onChange={onChange} />
+    return (
+      <DateField
+        value={typeof value === 'string' ? value : ''}
+        onChange={(v) => onChange(v)}
+      />
+    )
   }
   if (field.type === 'textarea') {
     return (
       <textarea
-        value={value}
+        className="h5-input"
+        rows={4}
+        value={typeof value === 'string' ? value : ''}
         placeholder={field.placeholder}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -327,26 +332,37 @@ function FieldInput({
   }
   return (
     <input
-      type={field.type}
-      value={value}
+      className="h5-input"
+      type={field.type === 'number' ? 'number' : 'text'}
+      inputMode={field.type === 'number' ? 'numeric' : undefined}
+      value={typeof value === 'string' ? value : ''}
       placeholder={field.placeholder}
       onChange={(e) => onChange(e.target.value)}
-      required={required}
+      required={field.required}
     />
   )
 }
 
+function SurveyShell({ children }: { children: ReactNode }) {
+  return <div className="h5-survey">{children}</div>
+}
+
 export function SurveyPage() {
-  const { token = '' } = useParams()
+  const params = useParams()
+  const [sp] = useSearchParams()
+  const classNameOrToken = (params as { token?: string; className?: string }).className ||
+    (params as { token?: string }).token || ''
+  const sign = sp.get('s') || ''
   const [meta, setMeta] = useState<SurveyFormMeta | null>(null)
   const [error, setError] = useState('')
+  const [formError, setFormError] = useState('')
   const [values, setValues] = useState<Record<string, string | string[]>>({})
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const m = await surveyApi.getForm(token)
+      const m = await surveyApi.getForm(classNameOrToken, sign)
       setMeta(m)
       setError('')
       const init: Record<string, string | string[]> = {}
@@ -355,7 +371,7 @@ export function SurveyPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载问卷失败')
     }
-  }, [token])
+  }, [classNameOrToken, sign])
 
   useEffect(() => {
     load()
@@ -365,51 +381,64 @@ export function SurveyPage() {
     if (!meta) return []
     const map = new Map<string, SurveyField[]>()
     for (const f of meta.fields) {
+      if (!isFieldVisible(f, values)) continue
       if (!map.has(f.section)) map.set(f.section, [])
       map.get(f.section)!.push(f)
     }
     return Array.from(map.entries())
-  }, [meta])
+  }, [meta, values])
 
   const setValue = (key: string, v: string | string[]) =>
-    setValues((prev) => ({ ...prev, [key]: v }))
+    setValues((prev) => {
+      const next = { ...prev, [key]: v }
+      if (!meta) return next
+      // 父字段变化时清空已隐藏的子字段，避免脏数据入库
+      for (const f of meta.fields) {
+        if (!f.visibleWhen) continue
+        if (!isFieldVisible(f, next)) {
+          next[f.key] = f.type === 'checkbox' ? [] : ''
+        }
+      }
+      return next
+    })
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     if (!meta) return
     for (const f of meta.fields) {
-      if (!f.required) continue
+      if (!isFieldEffectivelyRequired(f, values)) continue
       const v = values[f.key]
       if (f.type === 'select' && (!v || v === '')) {
-        setError(`请选择「${f.label}」`)
+        setFormError(`请选择「${f.label}」`)
         return
       }
       if (f.type === 'checkbox' && (!Array.isArray(v) || v.length === 0)) {
-        setError(`请至少选择一项「${f.label}」`)
+        setFormError(`请至少选择一项「${f.label}」`)
         return
       }
       if (f.type === 'radio' && (!v || v === '')) {
-        setError(`请选择「${f.label}」`)
+        setFormError(`请选择「${f.label}」`)
         return
       }
-      if (f.type === 'textarea' && (!v || v === '')) {
-        setError(`请填写「${f.label}」`)
-        return
-      }
-      if (f.type === 'text' && (!v || v === '')) {
-        setError(`请填写「${f.label}」`)
-        return
-      }
-      if (f.type === 'number' && (!v || v === '')) {
-        setError(`请填写「${f.label}」`)
+      if (
+        (f.type === 'textarea' || f.type === 'text' || f.type === 'number') &&
+        (!v || v === '')
+      ) {
+        setFormError(`请填写「${f.label}」`)
         return
       }
     }
-    setError('')
+    const phone = String(values.phone || '').trim()
+    if (phone && !CN_MOBILE.test(phone)) {
+      setFormError('请填写正确的11位手机号')
+      return
+    }
+    setFormError('')
     setSubmitting(true)
     try {
       const data: Record<string, unknown> = {}
       for (const f of meta.fields) {
+        if (!isFieldVisible(f, values)) continue
         const v = values[f.key]
         if (v === undefined || v === null) continue
         if (f.type === 'checkbox') {
@@ -419,11 +448,10 @@ export function SurveyPage() {
           else data[f.key] = v
         }
       }
-      const res = await surveyApi.submit(token, data)
+      await surveyApi.submit(classNameOrToken, sign, data)
       setDone(true)
-      void res
     } catch (err) {
-      setError(err instanceof Error ? err.message : '提交失败，请重试')
+      setFormError(err instanceof Error ? err.message : '提交失败，请重试')
     } finally {
       setSubmitting(false)
     }
@@ -431,70 +459,56 @@ export function SurveyPage() {
 
   if (error) {
     return (
-      <div className="auth-page">
-        <div className="auth-card" style={{ textAlign: 'center' }}>
+      <SurveyShell>
+        <div className="h5-survey-state">
           <h1>问卷不可用</h1>
           <p>{error}</p>
         </div>
-      </div>
+      </SurveyShell>
     )
   }
 
   if (!meta) {
     return (
-      <div className="auth-page">
-        <div className="auth-card" style={{ textAlign: 'center' }}>
+      <SurveyShell>
+        <div className="h5-survey-state">
           <h1>加载中…</h1>
         </div>
-      </div>
+      </SurveyShell>
     )
   }
 
   if (done) {
     return (
-      <div className="auth-page">
-        <div className="auth-card" style={{ textAlign: 'center' }}>
+      <SurveyShell>
+        <div className="h5-survey-state">
+          <div className="h5-survey-ok">✓</div>
           <h1>提交成功</h1>
           <p>感谢填写！信息已记录，班主任将用于完善你的专属成长档案。</p>
         </div>
-      </div>
+      </SurveyShell>
     )
   }
 
   return (
-    <div className="auth-page">
-      <form
-        className="auth-card"
-        style={{ width: 'min(720px, 100%)' }}
-        onSubmit={onSubmit}
-      >
-        <h1>{meta.title}</h1>
-        <p>班级：{meta.className} · 请认真填写</p>
+    <SurveyShell>
+      <form className="h5-survey-form" onSubmit={onSubmit}>
+        <header className="h5-survey-header">
+          <h1>{meta.title}</h1>
+          <p>班级：{meta.className}</p>
+        </header>
 
-        {sections.map(([section, fields]) => (
-          <fieldset key={section} style={{ border: 'none', margin: '0 0 20px', padding: 0 }}>
-            <legend
-              style={{
-                fontWeight: 700,
-                fontSize: 15,
-                marginBottom: 12,
-                color: 'var(--accent)',
-              }}
-            >
-              {section}
-            </legend>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: '0 16px',
-              }}
-            >
+        <div className="h5-survey-body">
+          {sections.map(([section, fields]) => (
+            <section key={section} className="h5-survey-section">
+              <h2>{section}</h2>
               {fields.map((f) => (
-                <div className="field" key={f.key}>
+                <div className="h5-field" key={f.key}>
                   <label>
                     {f.label}
-                    {f.required && <span style={{ color: 'var(--red)' }}> *</span>}
+                    {isFieldEffectivelyRequired(f, values) && (
+                      <span className="req"> *</span>
+                    )}
                   </label>
                   <FieldInput
                     field={f}
@@ -503,23 +517,18 @@ export function SurveyPage() {
                   />
                 </div>
               ))}
-            </div>
-          </fieldset>
-        ))}
+            </section>
+          ))}
+        </div>
 
-        {error && (
-          <p style={{ color: 'var(--red)', fontSize: 13 }}>{error}</p>
-        )}
+        {formError && <p className="h5-survey-error">{formError}</p>}
 
-        <button
-          type="submit"
-          className="btn-primary"
-          disabled={submitting}
-          style={{ width: '100%', marginTop: 4 }}
-        >
-          {submitting ? '提交中…' : '提交'}
-        </button>
+        <div className="h5-survey-footer">
+          <button type="submit" className="btn-primary h5-submit" disabled={submitting}>
+            {submitting ? '提交中…' : '提交问卷'}
+          </button>
+        </div>
       </form>
-    </div>
+    </SurveyShell>
   )
 }

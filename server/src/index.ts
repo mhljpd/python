@@ -51,9 +51,9 @@ app.use(
   },
 )
 
-app.listen(config.port, () => {
+app.listen(config.port, config.host, () => {
   const ai = resolveLlmSettings()
-  console.log(`Server listening on http://localhost:${config.port}`)
+  console.log(`Server listening on http://${config.host}:${config.port}`)
   console.log(
     `[ai] mode=${ai.mode} source=${ai.source} model=${ai.model} base=${ai.baseUrl}`,
   )

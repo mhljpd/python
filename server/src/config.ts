@@ -9,6 +9,7 @@ import * as store from './repos/store.js'
 dotenv.config()
 
 export const config = {
+  host: process.env.HOST || '0.0.0.0',
   port: Number(process.env.PORT || 3001),
   jwtSecret: process.env.JWT_SECRET || 'wenjuan-dev-secret-change-me',
   allowRegister: (process.env.ALLOW_REGISTER || 'true') === 'true',

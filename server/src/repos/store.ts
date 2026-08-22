@@ -17,6 +17,7 @@ import type {
   SurveySubmission,
   UserPublic,
 } from '../types.js'
+import { LEGACY_ENROLLMENT_STATUS } from '../types.js'
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback
@@ -62,7 +63,7 @@ export function rowToStudent(row: StudentRow): Student {
     age: row.age,
     className: row.class_name,
     enrollDate: row.enroll_date,
-    status: row.status as Student['status'],
+    status: LEGACY_ENROLLMENT_STATUS,
     phone: row.phone ?? undefined,
     note: row.note ?? undefined,
     education: row.education ?? undefined,
@@ -201,7 +202,6 @@ export function listUsers(): UserPublic[] {
 export function listStudents(opts: {
   q?: string
   className?: string
-  status?: string
   stateLevel?: string
   allowedClasses?: string[] | null
 }): Array<Student & { metrics: RuleMetrics | null }> {
@@ -222,10 +222,6 @@ export function listStudents(opts: {
       where.push(`class_name IN (${parts.map(() => '?').join(',')})`)
       params.push(...parts)
     }
-  }
-  if (opts.status) {
-    where.push('status = ?')
-    params.push(opts.status)
   }
   if (opts.stateLevel) {
     where.push('state_level = ?')
@@ -745,7 +741,7 @@ export function deleteClass(id: string): { ok: boolean; reason?: string } {
   return { ok: true }
 }
 
-// KPI 一律按学习状态统计（试听/正常/流失/毕业），学籍不再作为统计维度，避免展示重复
+// KPI 一律按学习状态统计（试听/正常/流失/毕业/休学）
 export function computeKpis(allowedClasses?: string[] | null, className?: string) {
   const students = listStudents({ allowedClasses, className })
   const total = students.length
@@ -757,6 +753,7 @@ export function computeKpis(allowedClasses?: string[] | null, className?: string
     normal: byLevel('正常'),
     risk: byLevel('流失'),
     graduated: byLevel('毕业'),
+    paused: byLevel('休学'),
   }
 }
 

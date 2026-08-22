@@ -4,12 +4,11 @@ import type {
   LearningState,
   LearningStateLevel,
   RuleMetrics,
-  Student,
 } from '../../types.js'
 
-const ALLOWED_STATES: LearningStateLevel[] = ['试听', '正常', '流失', '毕业']
+const ALLOWED_STATES: LearningStateLevel[] = ['试听', '正常', '流失', '毕业', '休学']
 
-/** 学习状态手动标记，无学籍判定；level -> 展示色 */
+/** 学习状态手动标记；level -> 展示色 */
 export function learningStateColor(level: LearningStateLevel): LearningState['color'] {
   switch (level) {
     case '正常':
@@ -19,9 +18,19 @@ export function learningStateColor(level: LearningStateLevel): LearningState['co
       return 'risk'
     case '毕业':
       return 'accent'
+    case '休学':
+      return 'gray'
     default:
       return 'gray'
   }
+}
+
+/** 导入/建档时的初始学习状态：已签约→正常，否则试听 */
+export function initialLearningStateFromImport(input: {
+  contracted?: string | null
+}): LearningState {
+  const level: LearningStateLevel = input.contracted === '是' ? '正常' : '试听'
+  return { level, color: learningStateColor(level) }
 }
 
 /** 独立于学习状态之外的「签约流失风险」判定（不覆盖手动学习状态） */
@@ -43,13 +52,12 @@ export function computeContractRisk(input: {
       days = Math.floor((now.getTime() - e.getTime()) / 86400000)
     }
   }
-  // 未签约且入学超过 7 天（试听期结束未续费）→ 流失风险；7 天内视为试听期不标风险
-  return { risk: days > 7, daysEnrolled: days }
+  // 未签约且入学满 7 天（试听期 = 入学起 7 个日历日，第 8 天起）→ 流失风险；试听期内不标风险
+  return { risk: days >= 7, daysEnrolled: days }
 }
 
 export function computeAlerts(logs: DailyLog[]): AlertHit[] {
   const recent3 = logs.slice(-3)
-  const recent7 = logs.slice(-7)
 
   let consec = 0
   let maxConsec = 0
@@ -83,7 +91,7 @@ export function computeAlerts(logs: DailyLog[]): AlertHit[] {
   ]
 }
 
-// 学习状态为手动标记：不再根据学籍（在读/休学）或出勤预警自动判定流失
+// 学习状态为手动标记：不再根据出勤预警自动判定流失
 export function computeState(
   currentState?: LearningState | null,
 ): LearningState {
@@ -94,7 +102,6 @@ export function computeState(
 }
 
 export function runRuleEngine(
-  student: Student,
   logs: DailyLog[],
   currentState?: LearningState | null,
 ): RuleMetrics {

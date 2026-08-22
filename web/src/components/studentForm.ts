@@ -2,6 +2,7 @@
  * 学籍卡「一、学生基本信息」——仅保留模板字段
  * 学号 / 班级为系统运行所需，单独放在顶部
  */
+import { localYmd } from '../lib/date'
 export type StudentBasicFormValue = {
   id: string
   className: string
@@ -34,7 +35,7 @@ export const EMPTY_STUDENT_FORM = (className = ''): StudentBasicFormValue => ({
   education: '',
   major: '',
   graduationDate: '',
-  enrollDate: new Date().toISOString().slice(0, 10),
+  enrollDate: localYmd(),
   leaveClassDate: '',
   note: '',
   contractFeedback: '',

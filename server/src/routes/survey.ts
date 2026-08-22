@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto'
+import { createRequire } from 'module'
 import { Router } from 'express'
 import { config } from '../config.js'
 import {
@@ -6,23 +7,36 @@ import {
   requireRole,
   type AuthRequest,
 } from '../middleware/auth.js'
+import { localYmd } from '../lib/date.js'
 import * as store from '../repos/store.js'
 import { SURVEY_FIELDS, SURVEY_TITLE } from '../services/survey/definition.js'
-import type { Student } from '../types.js'
+import { buildSurveyExportSheet } from '../services/survey/export.js'
+import {
+  pickVisibleAnswers,
+  validateSurveyAnswers,
+} from '../services/survey/validate.js'
+import { initialLearningStateFromImport } from '../services/rules/engine.js'
+import { LEGACY_ENROLLMENT_STATUS, type Student } from '../types.js'
 
 export const surveyRouter = Router()
 
 const SURVEY_SECRET = config.jwtSecret
 
-/** 生成班级问卷令牌：base64url(classId).hmac，签名防篡改。签名基于解码后的班级名。 */
-export function createClassSurveyToken(className: string): string {
-  const sign = createHmac('sha256', SURVEY_SECRET)
-    .update(className)
-    .digest('base64url')
-  return `${encodeURIComponent(className)}.${sign}`
+/** 生成班级名校验签名：HMAC-SHA256(secret, className)。签名防篡改，基于解码后的班级名。 */
+export function createClassSign(className: string): string {
+  return createHmac('sha256', SURVEY_SECRET).update(className).digest('base64url')
 }
 
-/** 校验并解出班级名，失败返回 null */
+/**
+ * 校验【班级名 + 签名】是否匹配，失败返回 null。
+ * 用于新式链接：`/survey/:className?s=<sign>`
+ */
+export function resolveClassSign(className: string, sign: string): string | null {
+  if (!sign) return null
+  return createClassSign(className) === sign ? className : null
+}
+
+/** 兼容旧式链接：`/survey/<encClassName>.<sign>`。校验并解出班级名，失败返回 null */
 export function resolveClassToken(token: string): string | null {
   const dot = token.lastIndexOf('.')
   if (dot <= 0) return null
@@ -34,16 +48,19 @@ export function resolveClassToken(token: string): string | null {
   } catch {
     return null
   }
-  const real = createHmac('sha256', SURVEY_SECRET)
-    .update(className)
-    .digest('base64url')
-  if (supposed !== real) return null
+  if (supposed !== createClassSign(className)) return null
   return className
+}
+
+/** 兼容新旧两种解析：优先尝试 query 签名（新式），其次旧式 token 串。任一成功返回班级名，否则 null */
+export function resolveClass(classNameFromPath: string, sign = ''): string | null {
+  return resolveClassSign(classNameFromPath, sign) ?? resolveClassToken(classNameFromPath)
 }
 
 /* ---------- 公开：获取表单定义 ---------- */
 surveyRouter.get('/survey/class/:token', (req, res) => {
-  const className = resolveClassToken(req.params.token)
+  const sign = String(req.query.s || '')
+  const className = resolveClass(req.params.token, sign)
   if (!className) {
     return res
       .status(400)
@@ -60,25 +77,29 @@ surveyRouter.get('/survey/class/:token', (req, res) => {
 
 /* ---------- 公开：提交答卷 ---------- */
 surveyRouter.post('/survey/submit', (req, res) => {
-  const body = req.body as { token?: string; data?: Record<string, unknown> }
-  const className = resolveClassToken(String(body.token || ''))
+  const body = req.body as {
+    token?: string
+    className?: string
+    sign?: string
+    data?: Record<string, unknown>
+  }
+  const className = body.className
+    ? resolveClass(body.className, String(body.sign || ''))
+    : resolveClassToken(String(body.token || ''))
   if (!className) {
     return res
       .status(400)
       .json({ ok: false, error: { code: 'BAD_REQUEST', message: '问卷链接无效或已失效' } })
   }
-  const data = body.data && typeof body.data === 'object' ? body.data : {}
+  const raw = body.data && typeof body.data === 'object' ? body.data : {}
+  const validationError = validateSurveyAnswers(SURVEY_FIELDS, raw)
+  if (validationError) {
+    return res
+      .status(400)
+      .json({ ok: false, error: { code: 'BAD_REQUEST', message: validationError } })
+  }
+  const data = pickVisibleAnswers(SURVEY_FIELDS, raw)
   const studentName = String(data['name'] || '').trim()
-  if (!studentName) {
-    return res
-      .status(400)
-      .json({ ok: false, error: { code: 'BAD_REQUEST', message: '请填写学生姓名' } })
-  }
-  if (!String(data['phone'] || '').trim()) {
-    return res
-      .status(400)
-      .json({ ok: false, error: { code: 'BAD_REQUEST', message: '请填写手机号，方便老师与你联系' } })
-  }
   const submission = store.createSurveySubmission({
     className,
     studentName,
@@ -108,9 +129,9 @@ surveyRouter.get(
         error: { code: 'NOT_FOUND', message: '班级不存在、已停用或无权访问' },
       })
     }
-    const token = createClassSurveyToken(className)
-    // 只返回 token，完整 URL 由前端用自身域名拼接，避免端口/代理导致的域名不匹配
-    res.json({ ok: true, data: { className, token } })
+    const sign = createClassSign(className)
+    // 前端用「班级名 + 签名」拼接短链接（/survey/:className?s=<sign>）
+    res.json({ ok: true, data: { className, sign } })
   },
 )
 
@@ -140,6 +161,59 @@ surveyRouter.get(
     // 非 admin：只返回自己班级
     const out = req.user!.role === 'admin' ? list : list.filter((s) => canAccess(req.user!, s.className))
     res.json({ ok: true, data: out })
+  },
+)
+
+/* ---------- 管理端：按班级导出答卷 Excel ---------- */
+surveyRouter.get(
+  '/survey/export',
+  requireAuth,
+  requireRole('admin', 'homeroom', 'instructor'),
+  (req: AuthRequest, res) => {
+    const className =
+      typeof req.query.className === 'string' && req.query.className.trim()
+        ? req.query.className.trim()
+        : undefined
+    const list = store.listSurveySubmissions({ className })
+    // 非 admin：仅导出自己班级的答卷
+    const visible =
+      req.user!.role === 'admin' ? list : list.filter((s) => canAccess(req.user!, s.className))
+    if (visible.length === 0) {
+      return res.status(404).json({
+        ok: false,
+        error: { code: 'NOT_FOUND', message: '该范围暂无可导出的答卷' },
+      })
+    }
+
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const exportedAt = `${localYmd(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+    const rows = buildSurveyExportSheet(visible, SURVEY_FIELDS, { className, exportedAt })
+
+    const require_ = createRequire(import.meta.url)
+    const XLSX = require_('xlsx')
+    const wb = XLSX.utils.book_new()
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    // 列宽：元信息列窄、普通字段 18、长文本 40
+    ws['!cols'] = rows[1].map((label, i) => {
+      if (i < 6) return { wch: [8, 12, 16, 20, 10, 16][i] }
+      const f = SURVEY_FIELDS[i - 6]
+      return { wch: f?.type === 'textarea' ? 40 : 18 }
+    })
+    XLSX.utils.book_append_sheet(wb, ws, '问卷答卷')
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
+
+    const base = className || '全部班级'
+    const filename = `问卷答卷_${base}_${localYmd(now)}.xlsx`
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="survey.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    )
+    res.send(buf)
   },
 )
 
@@ -191,7 +265,10 @@ surveyRouter.post(
       created = true
       const newStudent = buildNewStudent(submission.data, submission.className)
       store.upsertStudent(newStudent)
-      store.setStudentState(newStudent.id, '正常', 'ok')
+      const initState = initialLearningStateFromImport({
+        contracted: newStudent.contracted,
+      })
+      store.setStudentState(newStudent.id, initState.level, initState.color)
       matched = store.getStudent(newStudent.id)
     }
 
@@ -303,7 +380,7 @@ function buildNewStudent(
     age,
     className,
     enrollDate: new Date().toISOString().slice(0, 10),
-    status: '在读',
+    status: LEGACY_ENROLLMENT_STATUS,
     phone: str('phone'),
     note: str('note') || str('specialNote') || undefined,
     education: str('education') || undefined,

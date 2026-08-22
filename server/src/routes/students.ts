@@ -9,13 +9,14 @@ import {
   type AuthRequest,
 } from '../middleware/auth.js'
 import * as store from '../repos/store.js'
-import { computeActivity, computeContractRisk, learningStateColor } from '../services/rules/engine.js'
+import { computeActivity, computeContractRisk, initialLearningStateFromImport, learningStateColor } from '../services/rules/engine.js'
 import {
   refreshStudentPipeline,
   runAiForClass,
   runAiForStudent,
   type PipelineDeps,
 } from '../services/pipeline.js'
+import { LEGACY_ENROLLMENT_STATUS } from '../types.js'
 import type {
   Attendance,
   CardRecordKind,
@@ -61,11 +62,9 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
     const q = typeof req.query.q === 'string' ? req.query.q : undefined
     const className =
       typeof req.query.className === 'string' ? req.query.className : undefined
-    const status =
-      typeof req.query.status === 'string' ? req.query.status : undefined
     const stateLevel =
       typeof req.query.state === 'string' ? req.query.state : undefined
-    const list = store.listStudents({ q, className, status, stateLevel, allowedClasses: allowed })
+    const list = store.listStudents({ q, className, stateLevel, allowedClasses: allowed })
     const anomalies = store.listRecentAttendanceAnomalies(14)
     res.json({
       ok: true,
@@ -77,8 +76,8 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
           age: s.age,
           className: s.className,
           enrollDate: s.enrollDate,
-          status: s.status,
           tags: s.tags,
+          note: s.note ?? null,
         },
         metrics: s.metrics,
         anomalies: anomalies.get(s.id) || [],
@@ -135,7 +134,7 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       age: Number(body.age) || 0,
       className: body.className.trim(),
       enrollDate: body.enrollDate || new Date().toISOString().slice(0, 10),
-      status: body.status || '在读',
+      status: LEGACY_ENROLLMENT_STATUS,
       phone: body.phone,
       note: body.note,
       education: body.education,
@@ -150,12 +149,12 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       personality: body.personality,
     }
     store.upsertStudent(student)
-    // 新生学习状态默认「正常」，可后续手动标记调整
-    store.setStudentState(id, '正常', 'ok')
+    const initState = initialLearningStateFromImport({ contracted: student.contracted })
+    store.setStudentState(id, initState.level, initState.color)
     res.json({ ok: true, data: student })
   })
 
-  // 手动标记学习状态（试听/正常/流失/毕业），不依据出勤或学籍自动判定
+  // 手动标记学习状态（试听/正常/流失/毕业）
   router.patch('/students/:id/learning-state', (req: AuthRequest, res) => {
     const cur = store.getStudent(req.params.id)
     if (!cur) {
@@ -171,7 +170,7 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
       })
     }
     const level = typeof req.body?.level === 'string' ? req.body.level.trim() : ''
-    const ALLOWED = ['试听', '正常', '流失', '毕业']
+    const ALLOWED = ['试听', '正常', '流失', '毕业', '休学']
     if (!ALLOWED.includes(level)) {
       return res.status(400).json({
         ok: false,
@@ -236,8 +235,6 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
     }
     const body = req.body as Partial<Student>
 
-    // 字段清洗：与 POST /students 的归一化规则对齐，防止脏值直接落库
-    const ENROLL_STATUSES = ['在读', '请假', '休学', '毕业', '退学']
     const patch: Partial<Student> = {}
     if (body.name !== undefined) {
       const name = String(body.name).trim()
@@ -262,11 +259,6 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
         })
       }
       patch.className = cn
-    }
-    if (body.status !== undefined) {
-      patch.status = (ENROLL_STATUSES.includes(body.status)
-        ? body.status
-        : '在读') as Student['status']
     }
     if (body.contracted !== undefined) {
       patch.contracted = body.contracted === '是' || body.contracted === '否' ? body.contracted : ''
@@ -818,7 +810,7 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
           className,
           enrollDate: enrollDate || now.slice(0, 10),
           leaveClassDate,
-          status: '在读',
+          status: LEGACY_ENROLLMENT_STATUS,
           contractFeedback,
           contracted,
           contractDate: '',
@@ -826,6 +818,8 @@ export function createStudentsRouter(pipelineDeps: PipelineDeps) {
           tags,
           personality: undefined,
         })
+        const initState = initialLearningStateFromImport({ contracted })
+        store.setStudentState(id, initState.level, initState.color)
         imported++
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)

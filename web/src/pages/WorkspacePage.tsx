@@ -3,17 +3,13 @@ import { dataApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useModalFocus } from '../hooks/useModalFocus'
-import { AdminNavLinks } from '../components/AdminNavLinks'
 import { BatchAttendanceModal } from '../components/BatchAttendanceModal'
 import { ImportModal } from '../components/ImportModal'
-import { ChangePasswordModal } from '../components/ChangePasswordModal'
 import { ClassAnalysisPanel } from '../components/ClassAnalysisPanel'
 import { ConfirmModal } from '../components/ConfirmModal'
 import { DateField } from '../components/DateField'
+import { DropdownSelect, type DropdownOption } from '../components/DropdownSelect'
 import { Portal } from '../components/Portal'
-
-import { LogoWithText } from '../components/Logo'
-import { useTheme } from '../theme/ThemeContext'
 
 import { DetailSkeleton, RosterSkeleton } from '../components/Skeleton'
 import { StudentBasicFields } from '../components/StudentBasicFields'
@@ -24,7 +20,23 @@ import {
   studentToForm,
   type StudentBasicFormValue,
 } from '../components/studentForm'
-import { ROLE_LABELS } from '../types'
+import { getAvatarColor } from '../utils/avatarColor'
+import {
+  Users,
+  Headphones,
+  Sparkles,
+  Flame,
+  GraduationCap,
+  Pause,
+  Search,
+  Filter,
+  CalendarDays,
+  Wand2,
+  BarChart3,
+  Upload,
+  MoreHorizontal,
+  Plus,
+} from 'lucide-react'
 import type {
   CardRecord,
   CardRecordKind,
@@ -35,15 +47,20 @@ import type {
   StudentListItem,
 } from '../types'
 
-const STATE_COLOR: Record<string, string> = {
-  正常: 'ok',
-  试听: 'ok',
-  流失: 'risk',
-  毕业: 'accent',
-  已暂停: 'gray',
-  已结班: 'gray',
+/** 6 种学习状态 → 独立 token 名（对应 --state-xxx 与 --state-xxx-bg） */
+export const STATE_TOKEN: Record<string, string> = {
+  试听: 'trial',
+  正常: 'normal',
+  流失: 'churn',
+  毕业: 'grad',
+  休学: 'paused',
 }
-const DOT: Record<string, string> = {
+export const STATE_DOT: Record<string, string> = {
+  trial: 'var(--state-trial)',
+  normal: 'var(--state-normal)',
+  churn: 'var(--state-churn)',
+  grad: 'var(--state-grad)',
+  paused: 'var(--state-paused)',
   ok: 'var(--teal)',
   warn: 'var(--amber)',
   risk: 'var(--red)',
@@ -59,8 +76,7 @@ function attClass(a: string) {
 }
 
 export function WorkspacePage() {
-  const { user, logout } = useAuth()
-  const { resolved, toggle } = useTheme()
+  const { user } = useAuth()
   const toast = useToast()
   const [kpis, setKpis] = useState<Kpis | null>(null)
   const [list, setList] = useState<StudentListItem[]>([])
@@ -82,13 +98,11 @@ export function WorkspacePage() {
   >('archive')
   const [busy, setBusy] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
-  const [showChangePassword, setShowChangePassword] = useState(false)
   const [showLog, setShowLog] = useState(false)
   const [showBatch, setShowBatch] = useState(false)
   const [showImport, setShowImport] = useState(false)
   const [batchAnalyzing, setBatchAnalyzing] = useState(false)
   const [batchConfirm, setBatchConfirm] = useState(false)
-  const [batchRunId, setBatchRunId] = useState('')
   const [showClassPanel, setShowClassPanel] = useState(false)
   const [classPanelClass, setClassPanelClass] = useState('')
   const [logRange, setLogRange] = useState(21)
@@ -109,8 +123,6 @@ export function WorkspacePage() {
   const [mobileShowDetail, setMobileShowDetail] = useState(false)
   const [drawerWidth, setDrawerWidth] = useState<number | null>(null)
   const draggingRef = useRef(false)
-  const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const userMenuRef = useRef<HTMLDivElement>(null)
   const [listLoading, setListLoading] = useState(true)
   const [detailLoading, setDetailLoading] = useState(false)
 
@@ -119,24 +131,6 @@ export function WorkspacePage() {
     return () => clearTimeout(timer)
   }, [q])
 
-  useEffect(() => {
-    if (!userMenuOpen) return
-    function onDocClick(e: MouseEvent) {
-      if (!userMenuRef.current) return
-      if (!userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false)
-      }
-    }
-    function onEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') setUserMenuOpen(false)
-    }
-    document.addEventListener('mousedown', onDocClick)
-    document.addEventListener('keydown', onEsc)
-    return () => {
-      document.removeEventListener('mousedown', onDocClick)
-      document.removeEventListener('keydown', onEsc)
-    }
-  }, [userMenuOpen])
 
   // 班级多选下拉：点击外部关闭
   useEffect(() => {
@@ -286,7 +280,6 @@ export function WorkspacePage() {
     if (!list.length) return
     setBatchConfirm(false)
     const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    setBatchRunId(runId)
     setBatchAnalyzing(true)
     try {
       const r = await dataApi.analyzeBatch(className || undefined, runId)
@@ -312,7 +305,6 @@ export function WorkspacePage() {
       toast.error(e instanceof ApiError ? e.message : '批量分析失败')
     } finally {
       setBatchAnalyzing(false)
-      setBatchRunId('')
     }
   }
 
@@ -344,120 +336,89 @@ export function WorkspacePage() {
   }
 
   return (
-    <div className="shell">
-      <div className="topbar">
-        <div className="brand">
-          <LogoWithText size={36} />
-        </div>
+    <div className="workspace-page">
+      <section className="workspace-kpis">
         <div className="kpi-row">
-          <div
-            className={`kpi ${stateFilter === '' ? 'active' : ''}`}
+          <button
+            type="button"
+            className={`kpi variant-total ${stateFilter === '' ? 'active' : ''}`}
             onClick={() => setStateFilter('')}
-            style={{ cursor: 'pointer' }}
           >
-            <div className="v">{kpis?.total ?? '—'}</div>
-            <div className="l">学生总数</div>
-          </div>
-          <div
-            className={`kpi ${stateFilter === '试听' ? 'active' : ''}`}
-            onClick={() => setStateFilter(stateFilter === '试听' ? '' : '试听')}
-            style={{ cursor: 'pointer' }}
-          >
-            <div className="v">{kpis?.trial ?? '—'}</div>
-            <div className="l">试听</div>
-          </div>
-          <div
-            className={`kpi ${stateFilter === '正常' ? 'active' : ''}`}
-            onClick={() => setStateFilter(stateFilter === '正常' ? '' : '正常')}
-            style={{ cursor: 'pointer' }}
-          >
-            <div className="v">{kpis?.normal ?? '—'}</div>
-            <div className="l">正常</div>
-          </div>
-          <div
-            className={`kpi ${(kpis?.risk || 0) > 0 || stateFilter === '流失' ? 'risk' : ''} ${stateFilter === '流失' ? 'active' : ''}`}
-            onClick={() => setStateFilter(stateFilter === '流失' ? '' : '流失')}
-            style={{ cursor: 'pointer' }}
-          >
-            <div className="v">{kpis?.risk ?? '—'}</div>
-            <div className="l">流失</div>
-          </div>
-          <div
-            className={`kpi ${stateFilter === '毕业' ? 'active' : ''}`}
-            onClick={() => setStateFilter(stateFilter === '毕业' ? '' : '毕业')}
-            style={{ cursor: 'pointer' }}
-          >
-            <div className="v">{kpis?.graduated ?? '—'}</div>
-            <div className="l">毕业</div>
-          </div>
-        </div>
-        <div className="top-actions">
-          <AdminNavLinks active="workspace" showBack={false} />
-          <button className="btn-primary" onClick={() => setShowCreate(true)}>
-            新增学生
+            <span className="kpi-icon kpi-icon-total" aria-hidden>
+              <Users size={22} />
+            </span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.total ?? '—'}</span>
+              <span className="l">学生总数</span>
+            </span>
           </button>
           <button
-            className="btn-ghost theme-toggle"
-            onClick={toggle}
-            aria-label={resolved === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
-            title={resolved === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
+            type="button"
+            className={`kpi variant-trial ${stateFilter === '试听' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '试听' ? '' : '试听')}
           >
-            {resolved === 'dark' ? '☀️' : '🌙'}
+            <span className="kpi-icon" aria-hidden><Headphones size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.trial ?? '—'}</span>
+              <span className="l">试听</span>
+            </span>
           </button>
-          <div className="user-menu-wrap" ref={userMenuRef}>
-            <button
-              type="button"
-              className={`user-avatar-btn ${userMenuOpen ? 'open' : ''}`}
-              onClick={() => setUserMenuOpen((o) => !o)}
-              aria-haspopup="menu"
-              aria-expanded={userMenuOpen}
-            >
-              <span className="user-avatar">
-                {user?.displayName?.charAt(0) || 'U'}
-              </span>
-              <span className="user-meta">
-                <span className="user-name">{user?.displayName}</span>
-                <span className="user-sub">
-                  {user ? ROLE_LABELS[user.role] : ''}
-                </span>
-              </span>
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className={userMenuOpen ? 'chevron open' : 'chevron'}>
-                <path
-                  d="M2.5 4.5L6 8l3.5-3.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            {userMenuOpen && (
-              <div className="user-dropdown" role="menu">
-                <div className="user-dropdown-item" role="menuitem"
-                  onClick={() => {
-                    setUserMenuOpen(false)
-                    setShowChangePassword(true)
-                  }}
-                >
-                  🔑 修改密码
-                </div>
-                <div className="user-dropdown-item danger" role="menuitem"
-                  onClick={() => {
-                    setUserMenuOpen(false)
-                    logout()
-                  }}
-                >
-                  ⎋ 退出登录
-                </div>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            className={`kpi variant-normal ${stateFilter === '正常' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '正常' ? '' : '正常')}
+          >
+            <span className="kpi-icon" aria-hidden><Sparkles size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.normal ?? '—'}</span>
+              <span className="l">正常</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kpi variant-churn ${(kpis?.risk || 0) > 0 ? 'has-risk' : ''} ${stateFilter === '流失' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '流失' ? '' : '流失')}
+          >
+            <span className="kpi-icon" aria-hidden><Flame size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.risk ?? '—'}</span>
+              <span className="l">流失</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kpi variant-grad ${stateFilter === '毕业' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '毕业' ? '' : '毕业')}
+          >
+            <span className="kpi-icon" aria-hidden><GraduationCap size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.graduated ?? '—'}</span>
+              <span className="l">毕业</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`kpi variant-paused ${stateFilter === '休学' ? 'active' : ''}`}
+            onClick={() => setStateFilter(stateFilter === '休学' ? '' : '休学')}
+          >
+            <span className="kpi-icon" aria-hidden><Pause size={22} /></span>
+            <span className="kpi-meta">
+              <span className="v">{kpis?.paused ?? '—'}</span>
+              <span className="l">休学</span>
+            </span>
+          </button>
         </div>
-      </div>
+      </section>
 
       <div className="workspace">
         <div className="grid-controls">
+          <div className="ctrl-group">
+            <button className="btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus size={16} />
+              新增学生
+            </button>
+          </div>
+          <span className="ctrl-divider" />
           <div className="class-dropdown" ref={classDropdownRef}>
             <button
               type="button"
@@ -501,23 +462,33 @@ export function WorkspacePage() {
           </div>
           <div className="grid-controls-right">
             <div className="ctrl-group">
-              <input
-                className="grid-search"
-                placeholder="搜索姓名 / 学号"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-              <select
-                value={stateFilter}
-                onChange={(e) => setStateFilter(e.target.value)}
-              >
-                <option value="">全部学习状态</option>
-                {['试听', '正常', '流失', '毕业'].map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+              <label className="grid-search-wrap" aria-label="搜索姓名或学号">
+                <Search size={16} className="grid-search-icon" aria-hidden />
+                <input
+                  className="grid-search"
+                  placeholder="搜索姓名 / 学号"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </label>
+              <label className="grid-state-pill" aria-label="按学习状态筛选">
+                <Filter size={14} className="grid-state-icon" aria-hidden />
+                <DropdownSelect
+                  value={stateFilter || ''}
+                  onChange={(v) => setStateFilter(v === '' ? '' : v)}
+                  options={
+                    [
+                      { value: '', label: '全部学习状态' },
+                      ...['试听', '正常', '流失', '毕业', '休学'].map((s) => ({
+                        value: s,
+                        label: s,
+                      })),
+                    ] as DropdownOption[]
+                  }
+                  triggerClassName="dropdown-pill"
+                  width={116}
+                />
+              </label>
             </div>
             <span className="ctrl-divider" />
             <div className="ctrl-group">
@@ -528,6 +499,7 @@ export function WorkspacePage() {
                 disabled={classes.length === 0}
                 title="按班级批量录入出勤与作业"
               >
+                <CalendarDays size={16} />
                 批量考勤
               </button>
               {user?.role === 'admin' &&
@@ -548,6 +520,7 @@ export function WorkspacePage() {
                     disabled={list.length === 0}
                     title={className ? `对班级「${className}」全部学生执行 AI 分析` : '对全部学生执行 AI 分析（建议先选择具体班级）'}
                   >
+                    <Wand2 size={16} />
                     一键分析
                   </button>
                 ))}
@@ -561,6 +534,7 @@ export function WorkspacePage() {
                   }}
                   title="查看该班级历史的学员分析结果"
                 >
+                  <BarChart3 size={16} />
                   班级分析
                 </button>
               )}
@@ -570,6 +544,7 @@ export function WorkspacePage() {
                 onClick={() => setShowImport(true)}
                 title="从 Excel 导入学生"
               >
+                <Upload size={16} />
                 导入
               </button>
             </div>
@@ -587,7 +562,9 @@ export function WorkspacePage() {
               {list.slice((listPage - 1) * PAGE_SIZE, listPage * PAGE_SIZE).map((item) => {
                 const s = item.student
                 const level = item.metrics?.state.level || '未评估'
-                const color = STATE_COLOR[level] || 'gray'
+                const stateToken = STATE_TOKEN[level] || 'paused'
+                const dotColor = STATE_DOT[stateToken]
+                const avatarColor = getAvatarColor(s.name)
                 // 已流失或已毕业的学生不再标记签约流失风险
                 const showContractRisk = item.contractRisk === true && level !== '流失' && level !== '毕业'
                 const risky = level === '流失' || showContractRisk
@@ -595,6 +572,13 @@ export function WorkspacePage() {
                 const todayAnomalies = (item.anomalies || []).filter(
                   (a) => a.date >= todayKey,
                 )
+                // 卡底动态：今日出勤异常（优先级最高）> note（最近备注）> 无
+                const bottom =
+                  todayAnomalies.length > 0
+                    ? { type: 'anomalies' as const, data: todayAnomalies }
+                    : s.note?.trim()
+                      ? { type: 'note' as const, data: s.note.trim() }
+                      : null
                 return (
                   <div
                     key={s.id}
@@ -604,46 +588,68 @@ export function WorkspacePage() {
                       setMobileShowDetail(true)
                     }}
                   >
-                    <div className="sc-head">
-                      <div className={`sc-avatar ${risky ? 'risk' : ''}`}>
+                    <button
+                      type="button"
+                      className="sc-more"
+                      aria-label="更多操作"
+                      title="更多操作"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        // 预留，后续可接下拉菜单
+                        setCurrentId(s.id)
+                        setMobileShowDetail(true)
+                      }}
+                    >
+                      <MoreHorizontal size={18} />
+                    </button>
+                    <span className={`state-chip state-${stateToken}`}>
+                      <span className="state-chip-dot" style={{ background: dotColor }} />
+                      {level}
+                    </span>
+                    {showContractRisk && <span className="state-chip state-churn">流失风险</span>}
+
+                    <div className="sc-main">
+                      <div
+                        className={`sc-avatar ${risky ? 'risk' : ''}`}
+                        style={!risky ? { background: avatarColor.bg, color: avatarColor.color } : undefined}
+                      >
                         {s.name[0]}
-                        <span className="dot" style={{ background: DOT[color] }} />
+                        <span className="dot" style={{ background: dotColor }} />
                       </div>
                       <div className="sc-title">
                         <div className={`sc-name ${risky ? 'risk' : ''}`}>{s.name}</div>
                         <div className="sc-class">{s.className}</div>
                       </div>
-                      <span className={`badge ${color}`}>{level}</span>
-                      {showContractRisk && <span className="badge risk">流失风险</span>}
                     </div>
-                    <div className="sc-body">
-                      <div className="sc-meta">
-                        <div className="sc-meta-row">
-                          <span className="sc-meta-label">学号</span>
-                          <span className="sc-meta-val mono">{s.id}</span>
-                        </div>
-                      </div>
-                      {todayAnomalies.length > 0 && (
-                        <div className="sc-attr">
-                          <span className="sc-attr-label">出勤</span>
-                          {todayAnomalies.map((a) => (
+                    {bottom && (
+                      <div className="sc-bottom">
+                        {bottom.type === 'anomalies'
+                          ? bottom.data.map((a) => (
                             <span
                               key={a.date}
                               className={`sc-attr-chip ${a.attendance === '迟到' ? 'late' : 'leave'}`}
                             >
                               {a.date.slice(5)} {a.attendance}
                             </span>
-                          ))}
-                        </div>
-                      )}
-                      {s.tags && s.tags.length > 0 && (
-                        <div className="sc-tags">
-                          {s.tags.map((t) => (
-                            <span className="sc-tag" key={t}>{t}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                          ))
+                          : (
+                            <div className="sc-note" title={bottom.data}>
+                              <span className="sc-note-dot" aria-hidden />
+                              <span className="sc-note-text">{bottom.data}</span>
+                            </div>
+                          )}
+                      </div>
+                    )}
+                    {s.tags && s.tags.length > 0 && (
+                      <div className="sc-tags">
+                        {s.tags.slice(0, 3).map((t) => (
+                          <span className="sc-tag" key={t}>{t}</span>
+                        ))}
+                        {s.tags.length > 3 && (
+                          <span className="sc-tag sc-tag-more">+{s.tags.length - 3}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -718,18 +724,14 @@ export function WorkspacePage() {
                   <div className="d-sub">
                     <label className="state-edit">
                       学习状态
-                      <select
+                      <DropdownSelect
                         value={detail.metrics?.state.level || '正常'}
-                        onChange={(e) =>
-                          onSetLearningState(detail.student.id, e.target.value)
-                        }
-                      >
-                        {['试听', '正常', '流失', '毕业'].map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(v) => onSetLearningState(detail.student.id, v)}
+                        options={['试听', '正常', '流失', '毕业', '休学']}
+                        triggerClassName="dropdown-sm"
+                        width={110}
+                        ariaLabel="学习状态"
+                      />
                     </label>
                     <span style={{ fontSize: 12, color: 'var(--text-3)' }}>
                       {detail.student.className} · {detail.student.gender}
@@ -780,7 +782,6 @@ export function WorkspacePage() {
                 <ArchiveTab
                   student={detail.student}
                   classes={classes}
-                  studentId={currentId}
                   onStudentSaved={async () => {
                     if (currentId) {
                       await loadDetail(currentId)
@@ -838,10 +839,6 @@ export function WorkspacePage() {
             await loadList()
           }}
         />
-      )}
-
-      {showChangePassword && (
-        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
       )}
 
       {showLog && currentId && (
@@ -1033,12 +1030,10 @@ function RecordsPanel({
 function ArchiveTab({
   student,
   classes,
-  studentId,
   onStudentSaved,
 }: {
   student: Student
   classes: string[]
-  studentId: string
   onStudentSaved: () => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
@@ -1047,7 +1042,7 @@ function ArchiveTab({
     <div className="archive-tab">
       <section className="card">
         <div className="card-title-row">
-          <span className="card-title">学籍信息</span>
+          <span className="card-title">学生档案</span>
           {!editing && (
             <button
               type="button"
@@ -1249,16 +1244,13 @@ function CardRecordsTab({
                 </div>
                 <div className="field">
                   <label>记录人类型 *</label>
-                  <select
+                  <DropdownSelect
                     value={form.recorderType}
-                    onChange={(e) => setForm({ ...form, recorderType: e.target.value })}
-                  >
-                    {['讲师', '助教', '班主任', '教研组'].map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(v) => setForm({ ...form, recorderType: v })}
+                    options={['讲师', '助教', '班主任', '教研组']}
+                    width="100%"
+                    ariaLabel="记录人类型"
+                  />
                 </div>
                 <div className="field">
                   <label>参与人</label>
@@ -1572,7 +1564,7 @@ function LogModal({
     e.preventDefault()
     setLoading(true)
     try {
-      const result = await dataApi.upsertLog(studentId, form.date, {
+      await dataApi.upsertLog(studentId, form.date, {
         attendance: form.attendance,
         comment: form.comment,
       })
@@ -1601,16 +1593,13 @@ function LogModal({
           </div>
           <div className="field">
             <label>出勤</label>
-            <select
-              value={form.attendance}
-              onChange={(e) => setForm({ ...form, attendance: e.target.value })}
-            >
-              {['出勤', '迟到', '请假', '缺勤'].map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            <DropdownSelect
+              value={(form.attendance as string) || '出勤'}
+              onChange={(v) => setForm({ ...form, attendance: v })}
+              options={['出勤', '迟到', '请假', '缺勤']}
+              width="100%"
+              ariaLabel="出勤"
+            />
           </div>
         </div>
         <div className="field">

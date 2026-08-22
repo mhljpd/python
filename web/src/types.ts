@@ -19,15 +19,14 @@ export interface User {
   classes: string[]
 }
 
-export type EnrollmentStatus = '在读' | '请假' | '休学' | '毕业' | '退学'
+export type EnrollmentStatus = '在读'
+/** 学习状态（业务枚举）：正常/试听/流失/休学/毕业 */
 export type LearningStateLevel =
   | '正常'
   | '试听'
   | '流失'
   | '毕业'
-  | '已暂停'
-  | '已结班'
-  | '不考核'
+  | '休学'
 
 /** 内置问卷字段定义 */
 export interface SurveyField {
@@ -37,6 +36,8 @@ export interface SurveyField {
   type: 'text' | 'select' | 'number' | 'date' | 'textarea' | 'radio' | 'checkbox'
   options?: string[]
   required?: boolean
+  /** 条件显示：父字段匹配时才展示/必填 */
+  visibleWhen?: { key: string; equals?: string; in?: string[] }
   overlap?: string
   placeholder?: string
 }
@@ -65,7 +66,7 @@ export interface Student {
   age: number
   className: string
   enrollDate: string
-  status: EnrollmentStatus
+  status?: EnrollmentStatus
   phone?: string
   note?: string
   education?: string
@@ -159,12 +160,19 @@ export interface StateEvent {
 export interface StudentListItem {
   student: Pick<
     Student,
-    'id' | 'name' | 'gender' | 'age' | 'className' | 'enrollDate' | 'status' | 'tags'
+    | 'id'
+    | 'name'
+    | 'gender'
+    | 'age'
+    | 'className'
+    | 'enrollDate'
+    | 'tags'
+    | 'note'
   >
   metrics: RuleMetrics | null
   /** 近 14 天请假/迟到明细 */
   anomalies: Array<{ date: string; attendance: string }>
-  /** 签约流失风险：未签约且入学超过 7 天 */
+  /** 签约流失风险：未签约且入学满 7 天（第 8 天起） */
   contractRisk: boolean
 }
 
@@ -176,7 +184,7 @@ export interface StudentDetail {
 }
 
 /** 班级分析中单名学生结果（含是否成功兜底） */
-export interface ClassStudentResult extends Omit<AiProfile, 'studentId' | 'model' | 'promptVersion' | 'createdAt'> {
+export interface ClassStudentResult extends Omit<AiProfile, 'id' | 'studentId' | 'model' | 'promptVersion' | 'createdAt'> {
   id: string
   name: string
   /** 是否成功生成本次结果（模型输出缺失/非法时后端兜底为 false） */
@@ -213,4 +221,5 @@ export interface Kpis {
   normal: number
   risk: number
   graduated: number
+  paused: number
 }

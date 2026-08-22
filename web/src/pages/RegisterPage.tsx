@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { LogoWithText } from '../components/Logo'
+import { withBase } from '../lib/base'
 
 export function RegisterPage() {
   const { user, register } = useAuth()
@@ -17,7 +18,7 @@ export function RegisterPage() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/auth/status')
+    fetch(withBase('/api/auth/status'))
       .then((r) => r.json())
       .then((d) => {
         if (!cancelled && d.ok) setRegisterOpen(!d.data.hasUsers)

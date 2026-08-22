@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
 import { usersApi, dataApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { useToast } from '../components/Toast'
 import { ROLE_LABELS, roleNeedsClasses, type Role, type User } from '../types'
+import { DropdownSelect } from '../components/DropdownSelect'
 
 const STAFF_ROLES: Role[] = ['homeroom', 'instructor', 'assistant']
 
@@ -41,7 +41,6 @@ export function AdminUsersPage() {
         <div className="auth-card">
           <h1>无权限</h1>
           <p>仅管理员可管理账号</p>
-          <Link to="/">返回工作台</Link>
         </div>
       </div>
     )
@@ -97,22 +96,15 @@ export function AdminUsersPage() {
   }
 
   return (
-    <div className="shell">
-      <div className="topbar">
-        <div className="brand">
-          <div>
-            <h1>账号管理</h1>
-            <p>账号列表 · 班主任 / 讲师 / 助教按班级隔离</p>
-          </div>
+    <div className="sub-page">
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">账号管理</h1>
+          <p className="page-subtitle">账号列表 · 班主任 / 讲师 / 助教按班级隔离</p>
         </div>
-        <div className="top-actions" style={{ marginLeft: 'auto' }}>
-          <Link className="btn-ghost" to="/">
-            返回工作台
-          </Link>
-        </div>
-      </div>
+      </header>
 
-      <div className="detail-inner" style={{ maxWidth: 960, margin: '0 auto' }}>
+      <div className="page-body" style={{ maxWidth: 960, margin: '0 auto' }}>
         <div className="card">
           <div
             className="card-title"
@@ -259,19 +251,18 @@ export function AdminUsersPage() {
             </div>
             <div className="field">
               <label>角色 *</label>
-              <select
-                value={form.role}
-                onChange={(e) =>
-                  setForm({ ...form, role: e.target.value as Role, classes: [] })
-                }
-              >
-                {STAFF_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
-                  </option>
-                ))}
-                <option value="admin">{ROLE_LABELS.admin}</option>
-              </select>
+            <DropdownSelect
+              value={form.role}
+              onChange={(v) => setForm({ ...form, role: v as Role, classes: [] })}
+              options={
+                [
+                  ...STAFF_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })),
+                  { value: 'admin' as const, label: ROLE_LABELS.admin },
+                ] as { value: string; label: string }[]
+              }
+              width="100%"
+              ariaLabel="角色"
+            />
             </div>
             {roleNeedsClasses(form.role) && (
               <div className="field">

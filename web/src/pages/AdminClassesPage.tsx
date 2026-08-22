@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
 import { classesApi } from '../api'
 import { ApiError } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -41,7 +40,6 @@ export function AdminClassesPage() {
         <div className="auth-card">
           <h1>无权限</h1>
           <p>仅管理员可管理班级</p>
-          <Link to="/">返回工作台</Link>
         </div>
       </div>
     )
@@ -121,21 +119,14 @@ export function AdminClassesPage() {
   }
 
   return (
-    <div className="shell">
-      <div className="topbar">
-        <div className="brand">
-          <div>
-            <h1>班级管理</h1>
-            <p>维护班级主数据，供建档与教师绑定</p>
-          </div>
+    <div className="sub-page">
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">班级管理</h1>
+          <p className="page-subtitle">维护班级主数据，供建档与教师绑定</p>
         </div>
-        <div className="top-actions" style={{ marginLeft: 'auto' }}>
-          <Link className="btn-ghost" to="/">
-            返回工作台
-          </Link>
-        </div>
-      </div>
-      <div className="detail-inner" style={{ maxWidth: 900, margin: '0 auto' }}>
+      </header>
+      <div className="page-body" style={{ maxWidth: 900, margin: '0 auto' }}>
         <div className="card">
           <div className="card-title">新增班级</div>
           <form

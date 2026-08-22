@@ -1,4 +1,5 @@
-import { api } from './client'
+import { api, ApiError, getToken } from './client'
+import { withBase } from '../lib/base'
 import type {
   AiProfile,
   CardRecord,
@@ -122,11 +123,10 @@ export const dataApi = {
     api<Kpis>(`/api/kpis${className ? `?className=${encodeURIComponent(className)}` : ''}`),
   /** 下拉班级：教师仅自己的班 */
   classes: () => classesApi.list(),
-  students: (params: { q?: string; className?: string; status?: string; state?: string }) => {
+  students: (params: { q?: string; className?: string; state?: string }) => {
     const qs = new URLSearchParams()
     if (params.q) qs.set('q', params.q)
     if (params.className) qs.set('className', params.className)
-    if (params.status) qs.set('status', params.status)
     if (params.state) qs.set('state', params.state)
     const s = qs.toString()
     return api<StudentListItem[]>(`/api/students${s ? `?${s}` : ''}`)
@@ -223,14 +223,16 @@ export const dataApi = {
 
 /** 内置问卷模块 API（公开页与合并均走这里） */
 export const surveyApi = {
-  /** 公开：获取表单定义 */
-  getForm: (token: string) =>
-    api<SurveyFormMeta>(`/api/survey/class/${encodeURIComponent(token)}`),
+  /** 公开：获取表单定义。className=班级名，sign=签名（防篡改校验，可空以兼容旧链接） */
+  getForm: (className: string, sign = '') => {
+    const qs = sign ? `?s=${encodeURIComponent(sign)}` : ''
+    return api<SurveyFormMeta>(`/api/survey/class/${encodeURIComponent(className)}${qs}`)
+  },
   /** 公开：提交答卷 */
-  submit: (token: string, data: Record<string, unknown>) =>
+  submit: (className: string, sign: string, data: Record<string, unknown>) =>
     api<{ id: number; message: string }>('/api/survey/submit', {
       method: 'POST',
-      body: JSON.stringify({ token, data }),
+      body: JSON.stringify({ className, sign, data }),
     }),
   /** 管理端：答卷列表 */
   submissions: (params: { className?: string; status?: 'pending' | 'merged' }) => {
@@ -240,9 +242,9 @@ export const surveyApi = {
     const s = qs.toString()
     return api<SurveySubmission[]>(`/api/survey/submissions${s ? `?${s}` : ''}`)
   },
-  /** 管理端：生成班级问卷公开链接（返回 token，前端用自身域名拼完整 URL） */
+  /** 管理端：生成班级问卷公开链接（返回签名，前端用「班级名 + 签名」拼短 URL） */
   classLink: (className: string) =>
-    api<{ className: string; token: string }>(`/api/survey/link/${encodeURIComponent(className)}`),
+    api<{ className: string; sign: string }>(`/api/survey/link/${encodeURIComponent(className)}`),
   /** 管理端：获取表单定义 */
   definition: () => api<SurveyFormMeta>('/api/survey/definition'),
   /** 管理端：合并到学籍 */
@@ -254,4 +256,31 @@ export const surveyApi = {
   /** 管理端：删除答卷 */
   remove: (id: number) =>
     api<{ deleted: boolean }>(`/api/survey/submissions/${id}`, { method: 'DELETE' }),
+  /** 管理端：按班级导出答卷 Excel（浏览器下载文件） */
+  exportExcel: async (className?: string) => {
+    const qs = className ? `?className=${encodeURIComponent(className)}` : ''
+    const headers: Record<string, string> = {}
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetch(withBase(`/api/survey/export${qs}`), { headers })
+    if (!res.ok) {
+      const json = (await res.json().catch(() => null)) as
+        | { error?: { message?: string } }
+        | null
+      throw new ApiError(res.status, 'EXPORT_FAILED', json?.error?.message || '导出失败')
+    }
+    const blob = await res.blob()
+    // 从 Content-Disposition 解析服务端文件名（filename*=UTF-8''）
+    const cd = res.headers.get('Content-Disposition') || ''
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/)
+    const filename = m ? decodeURIComponent(m[1]) : `问卷答卷_${className || '全部班级'}.xlsx`
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  },
 }

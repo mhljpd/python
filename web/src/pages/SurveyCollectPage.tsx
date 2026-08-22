@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link2, Download } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { dataApi, surveyApi } from '../api'
 import { ApiError } from '../api/client'
@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthContext'
 import { Portal } from '../components/Portal'
 import { useToast } from '../components/Toast'
 import type { SurveyField, SurveySubmission } from '../types'
+import { absoluteAppUrl } from '../lib/base'
 
 type StatusFilter = 'pending' | 'merged' | ''
 
@@ -40,9 +41,11 @@ export function SurveyCollectPage() {
   const [loading, setLoading] = useState(false)
   const [expanded, setExpanded] = useState<number | null>(null)
   const [merging, setMerging] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const [metaFields, setMetaFields] = useState<SurveyField[]>([])
-  const [linkToken, setLinkToken] = useState('')
+  const [linkClass, setLinkClass] = useState('')
+  const [linkSign, setLinkSign] = useState('')
   const [linkLoading, setLinkLoading] = useState(false)
   const reqSeq = useRef(0)
 
@@ -63,13 +66,6 @@ export function SurveyCollectPage() {
       map.get(f.section)!.push(f)
     }
     return Array.from(map.entries())
-  }, [metaFields])
-
-  // 字段 key -> 标签
-  const labelOf = useMemo(() => {
-    const m: Record<string, string> = {}
-    for (const f of metaFields) m[f.key] = f.label
-    return m
   }, [metaFields])
 
   useEffect(() => {
@@ -108,7 +104,8 @@ export function SurveyCollectPage() {
     setLinkLoading(true)
     try {
       const r = await surveyApi.classLink(className)
-      setLinkToken(r.token)
+      setLinkClass(r.className)
+      setLinkSign(r.sign)
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : '生成链接失败')
     } finally {
@@ -117,7 +114,14 @@ export function SurveyCollectPage() {
   }
 
   function closeLinkModal() {
-    setLinkToken('')
+    setLinkClass('')
+    setLinkSign('')
+  }
+
+  function surveyLinkFor(cls: string, sign: string): string {
+    return absoluteAppUrl(
+      `/survey/${encodeURIComponent(cls)}?s=${encodeURIComponent(sign)}`,
+    )
   }
 
   async function handleMerge(sub: SurveySubmission) {
@@ -130,6 +134,19 @@ export function SurveyCollectPage() {
       toast.error(err instanceof ApiError ? err.message : '合并失败')
     } finally {
       setMerging(false)
+    }
+  }
+
+  async function handleExport() {
+    if (exporting) return
+    setExporting(true)
+    try {
+      await surveyApi.exportExcel(className || undefined)
+      toast.success(`已导出${className ? `「${className}」` : '全部'}答卷 Excel`)
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : '导出失败')
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -150,7 +167,6 @@ export function SurveyCollectPage() {
         <div className="auth-card">
           <h1>无权限</h1>
           <p>仅管理员与班主任可管理问卷收集与合并</p>
-          <Link to="/">返回工作台</Link>
         </div>
       </div>
     )
@@ -159,23 +175,15 @@ export function SurveyCollectPage() {
   const pendingCount = list.filter((s) => s.status === 'pending').length
 
   return (
-    <>
-    <div className="shell">
-      <div className="topbar">
-          <div className="brand">
-            <div>
-              <h1>问卷收集</h1>
-              <p>生成问卷链接发给学生填写，按手机号合并到学籍档案，未匹配到则自动建档</p>
-            </div>
-          </div>
-          <div className="top-actions" style={{ marginLeft: 'auto' }}>
-            <Link className="btn-ghost" to="/">
-              返回工作台
-            </Link>
-          </div>
+    <div className="sub-page">
+      <header className="page-header">
+        <div>
+          <h1 className="page-title">问卷收集</h1>
+          <p className="page-subtitle">生成问卷链接发给学生填写，按手机号合并到学籍档案，未匹配到则自动建档</p>
         </div>
+      </header>
 
-      <div className="detail-inner" style={{ maxWidth: 960, margin: '0 auto' }}>
+      <div className="page-body" style={{ maxWidth: 960, margin: '0 auto' }}>
         <div className="card">
           <div
             className="card-title"
@@ -228,7 +236,16 @@ export function SurveyCollectPage() {
                 )}
               </div>
               <button type="button" className="btn-ghost" onClick={openLinkModal} disabled={!className || linkLoading}>
-                {linkLoading ? '生成中…' : '⧉ 生成链接'}
+                {linkLoading ? '生成中…' : (<><Link2 size={16} />生成链接</>)}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={handleExport}
+                disabled={exporting}
+                title={`导出${className ? `「${className}」` : '全部班级'}的全部答卷（含待合并与已合并）`}
+              >
+                {exporting ? '导出中…' : (<><Download size={16} />导出 Excel</>)}
               </button>
               {(
                 [
@@ -371,11 +388,10 @@ export function SurveyCollectPage() {
           )}
         </div>
       </div>
-    </div>
 
-    {linkToken && (
-      <Portal>
-        <div className="modal-backdrop" onClick={closeLinkModal}>
+      {linkClass && linkSign && (
+        <Portal>
+          <div className="modal-backdrop" onClick={closeLinkModal}>
           <div
             className="modal"
             style={{ width: 'min(440px, 100%)' }}
@@ -400,7 +416,7 @@ export function SurveyCollectPage() {
                 }}
               >
                 <QRCodeSVG
-                  value={`${window.location.origin}/survey/${encodeURIComponent(linkToken)}`}
+                  value={surveyLinkFor(linkClass, linkSign)}
                   size={128}
                   bgColor="#ffffff"
                   fgColor="#12171e"
@@ -423,14 +439,14 @@ export function SurveyCollectPage() {
                     fontSize: 12,
                   }}
                 >
-                  {`${window.location.origin}/survey/${encodeURIComponent(linkToken)}`}
+                  {surveyLinkFor(linkClass, linkSign)}
                 </div>
                 <button
                   type="button"
                   className="btn-primary"
                   style={{ width: '100%' }}
                   onClick={async () => {
-                    await copyText(`${window.location.origin}/survey/${encodeURIComponent(linkToken)}`)
+                    await copyText(surveyLinkFor(linkClass, linkSign))
                     toast.success('问卷链接已复制')
                   }}
                 >
@@ -447,6 +463,6 @@ export function SurveyCollectPage() {
         </div>
       </Portal>
     )}
-    </>
+    </div>
   )
 }

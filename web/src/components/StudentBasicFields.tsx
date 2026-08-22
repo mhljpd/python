@@ -1,5 +1,6 @@
 import type { StudentBasicFormValue } from './studentForm'
 import { DateField } from './DateField'
+import { DropdownSelect } from './DropdownSelect'
 import { TagInput } from './TagInput'
 
 /** 学籍卡字段，视觉与系统深色卡片/表单一致 */
@@ -30,18 +31,18 @@ export function StudentBasicFields({
         <div className="form-grid">
           <div className="field">
             <label>所在班级 *</label>
-            <select
-              value={form.className}
-              onChange={(e) => set({ className: e.target.value })}
-              required
-            >
-              <option value="">请选择班级</option>
-              {classOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <DropdownSelect
+              value={form.className || ''}
+              onChange={(v) => set({ className: v })}
+              options={
+                [
+                  { value: '', label: '请选择班级' },
+                  ...classOptions.map((c) => ({ value: c, label: c })),
+                ] as { value: string; label: string }[]
+              }
+              width="100%"
+              ariaLabel="所在班级"
+            />
           </div>
           <div className="field">
             <label>系统编号</label>
@@ -68,13 +69,13 @@ export function StudentBasicFields({
           </div>
           <div className="field">
             <label>性别</label>
-            <select
-              value={form.gender}
-              onChange={(e) => set({ gender: e.target.value as '男' | '女' })}
-            >
-              <option value="男">男</option>
-              <option value="女">女</option>
-            </select>
+            <DropdownSelect
+              value={(form.gender as '男' | '女') || ('男' as const)}
+              onChange={(v) => set({ gender: v as '男' | '女' })}
+              options={['男', '女']}
+              width="100%"
+              ariaLabel="性别"
+            />
           </div>
           <div className="field">
             <label>学历</label>

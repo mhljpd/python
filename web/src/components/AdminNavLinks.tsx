@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Settings as SettingsIcon, ArrowLeft, Users, GraduationCap, ClipboardList, BrainCircuit } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { AiSettingsModal } from './AiSettingsModal'
@@ -46,7 +47,8 @@ export function AdminNavLinks({
         aria-expanded={open}
         title="管理设置"
       >
-        ⚙ 设置
+        <SettingsIcon size={16} />
+        设置
       </button>
       {open && (
         <div className="user-dropdown" role="menu">
@@ -56,6 +58,7 @@ export function AdminNavLinks({
               role="menuitem"
               onClick={() => go('/')}
             >
+              <ArrowLeft size={16} />
               返回工作台
             </div>
           )}
@@ -65,6 +68,7 @@ export function AdminNavLinks({
               role="menuitem"
               onClick={() => go('/admin/users')}
             >
+              <Users size={16} />
               账号管理
             </div>
           )}
@@ -74,6 +78,7 @@ export function AdminNavLinks({
               role="menuitem"
               onClick={() => go('/admin/classes')}
             >
+              <GraduationCap size={16} />
               班级管理
             </div>
           )}
@@ -86,6 +91,7 @@ export function AdminNavLinks({
                 setShowAiSettings(true)
               }}
             >
+              <BrainCircuit size={16} />
               分析配置
             </div>
           )}
@@ -95,6 +101,7 @@ export function AdminNavLinks({
               role="menuitem"
               onClick={() => go('/survey/collect')}
             >
+              <ClipboardList size={16} />
               问卷收集
             </div>
           )}

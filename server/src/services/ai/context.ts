@@ -27,7 +27,6 @@ export function buildStudentAiContext(input: BuildContextInput): StudentAiContex
       id: student.id,
       name: student.name,
       className: student.className,
-      status: student.status,
       enrollDate: student.enrollDate,
       note: student.note,
       tags: student.tags,
